@@ -1,0 +1,2136 @@
+<!DOCTYPE html>
+<html lang="zh-TW" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>2026-2027 跨年追星多視窗雷達與自動切台工具</title>
+    <!-- 載入 Google Fonts: Inter 與 Noto Sans TC -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+    <!-- 載入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 載入 Tesseract.js (瀏覽器端繁體中文 OCR 引擎) -->
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'Noto Sans TC', 'sans-serif'],
+                    },
+                    colors: {
+                        morandi: {
+                            bg: '#16181A',        // 低飽和炭黑主底色
+                            panel: '#1E2124',     // 側邊欄與工具列深灰底色
+                            card: '#262A2E',      // 卡片與輸入框底色
+                            border: '#34393E',    // 柔和深灰邊框
+                            text: '#EAE6DF',      // 柔和米白主文字 (抗視覺疲勞)
+                            muted: '#9CA3AF',     // 次要輔助文字
+                            sage: '#7A9A8B',      // 莫蘭迪鼠尾草綠 (ON / 安全狀態)
+                            rose: '#C86D6D',      // 莫蘭迪磚紅 (收合按鈕 / 衝突警示)
+                            amber: '#D4A373',     // 莫蘭迪暖琥珀 (Hover 高亮 / 倒數提醒)
+                            slate: '#6B8299',     // 莫蘭迪霧霾藍 (主要操作按鈕)
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* 自訂捲軸樣式，維持極簡深色質感 */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #16181A;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #34393E;
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #4B5259;
+        }
+
+        /* 確保 YouTube API 動態產生的 iframe 100% 填滿容器 */
+        .yt-player-container iframe {
+            width: 100% !important;
+            height: 100% !important;
+            position: absolute;
+            top: 0;
+            left: 0;
+            border: 0;
+        }
+
+        /* 正在演出中的呼吸燈外框 */
+        @keyframes pulseBorder {
+            0%, 100% { border-color: #D4A373; box-shadow: 0 0 12px rgba(212, 163, 115, 0.25); }
+            50% { border-color: #EAE6DF; box-shadow: 0 0 18px rgba(212, 163, 115, 0.5); }
+        }
+        .live-performing {
+            animation: pulseBorder 2.5s infinite ease-in-out;
+        }
+    </style>
+</head>
+<body class="bg-morandi-bg text-morandi-text font-sans h-screen w-screen overflow-hidden flex flex-col select-none">
+
+    <!-- 頂部控制工具列 -->
+    <header id="topToolbar" class="h-12 bg-morandi-panel border-b border-morandi-border px-3 flex items-center justify-between shrink-0 z-30">
+        <!-- 左側：品牌標題、即時時鐘與視圖模式切換 -->
+        <div class="flex items-center gap-2 sm:gap-3 overflow-x-auto">
+            <div class="flex items-center gap-2 shrink-0">
+                <span class="w-2.5 h-2.5 rounded-full bg-morandi-sage animate-pulse"></span>
+                <h1 class="font-bold text-sm sm:text-base tracking-wide text-morandi-text">2027 跨年追星雷達</h1>
+            </div>
+
+            <!-- 即時精準時鐘 -->
+            <div id="liveClock" class="font-mono text-xs sm:text-sm bg-morandi-bg px-2.5 py-1 rounded-md border border-morandi-border text-morandi-amber font-semibold shrink-0">
+                --:--:--
+            </div>
+
+            <!-- 模式切換：單一劇院 vs 四分割雷達 -->
+            <div class="flex items-center bg-morandi-bg p-0.5 rounded-lg border border-morandi-border shrink-0">
+                <button id="btnModeSingle" onclick="switchViewMode('single')" class="px-2.5 py-1 rounded-md text-xs font-medium transition bg-morandi-slate text-white shadow-sm">
+                    單一劇院
+                </button>
+                <button id="btnModeQuad" onclick="switchViewMode('quad')" class="px-2.5 py-1 rounded-md text-xs font-medium transition text-morandi-muted hover:text-morandi-text">
+                    四分割雷達 (2x2)
+                </button>
+            </div>
+        </div>
+
+        <!-- 右側：自動切台、測試音效、收合側邊欄、原生全螢幕 -->
+        <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <!-- 自動切台開關 -->
+            <button id="btnAutoSwitch" onclick="toggleAutoSwitch()" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition bg-morandi-sage/20 border-morandi-sage text-morandi-sage" title="時間一到自動切換主畫面並解除靜音">
+                <span id="autoSwitchDot" class="w-2 h-2 rounded-full bg-morandi-sage"></span>
+                <span class="hidden sm:inline">自動切台：</span>
+                <span id="autoSwitchLabel">ON</span>
+            </button>
+
+            <!-- 測試提示音 / 啟用音效與通知權限 -->
+            <button id="btnUnlockAudio" onclick="unlockAudioAndNotifications()" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-morandi-card hover:bg-morandi-border border border-morandi-border text-morandi-text transition" title="點擊解鎖瀏覽器自動播放聲音與桌面通知權限">
+                <span>🔔</span>
+                <span id="audioStatusText" class="hidden md:inline">測試提示音／啟用音效</span>
+            </button>
+
+            <!-- 原生全螢幕按鈕 [ ] -->
+            <button id="btnFullScreen" onclick="toggleFullScreen()" class="px-2.5 py-1.5 rounded-lg text-xs font-mono font-bold bg-morandi-card hover:bg-morandi-border border border-morandi-border text-morandi-text transition" title="切換原生全螢幕 / 劇院滿版">
+                [ ]
+            </button>
+
+            <!-- 紅色收合箭頭 (>>) 一鍵隱藏/展開右側側邊欄 -->
+            <button id="btnToggleSidebar" onclick="toggleSidebar()" class="px-2.5 py-1.5 rounded-lg text-xs font-mono font-bold bg-morandi-rose hover:bg-morandi-rose/80 text-white shadow-sm transition" title="收合/展開右側側邊欄">
+                &gt;&gt;
+            </button>
+        </div>
+    </header>
+
+    <!-- 主內容區：左側主播放區 + 右側可收合側邊欄 -->
+    <main class="flex-1 flex overflow-hidden relative">
+
+        <!-- 劇院沉浸滿版模式時的浮動還原按鈕 (當處於沙盒無邊框滿版時顯示) -->
+        <button id="btnExitPseudoFull" onclick="exitPseudoFullScreen()" class="hidden fixed top-3 right-3 z-50 px-3 py-1.5 rounded-full bg-morandi-panel/90 hover:bg-morandi-rose text-morandi-text hover:text-white border border-morandi-border text-xs font-bold shadow-xl backdrop-blur-md transition">
+            ✕ 退出沉浸滿版
+        </button>
+
+        <!-- 左側：主播放區 (預設佔最大空間) -->
+        <section id="mainStageArea" class="flex-1 bg-black relative flex flex-col overflow-hidden transition-all duration-300">
+            
+            <!-- 浮動狀態橫幅 (當觸發自動切台或即將登台時顯示) -->
+            <div id="liveBanner" class="hidden absolute top-3 left-1/2 -translate-x-1/2 z-20 bg-morandi-panel/95 backdrop-blur-md border border-morandi-amber px-4 py-2 rounded-full shadow-lg flex items-center gap-3 text-xs sm:text-sm">
+                <span class="text-morandi-amber font-bold">⚡ 追星雷達</span>
+                <span id="liveBannerText" class="text-morandi-text font-medium">即將切台...</span>
+                <button onclick="hideLiveBanner()" class="text-morandi-muted hover:text-white ml-1">✕</button>
+            </div>
+
+            <!-- 視圖 1：單一劇院模式 (100% 滿版) -->
+            <div id="singleViewContainer" class="w-full h-full flex flex-col relative">
+                <!-- 單一視窗上方快速選台條 (滑鼠移入顯示，不佔版面) -->
+                <div class="bg-morandi-panel/90 backdrop-blur-sm border-b border-morandi-border px-3 py-1.5 flex items-center justify-between gap-2 z-10">
+                    <div class="flex items-center gap-2 min-w-0">
+                        <span class="text-xs text-morandi-muted shrink-0">目前主畫面：</span>
+                        <select id="singleChannelSelect" onchange="changeSingleChannel(this.value)" class="bg-morandi-card border border-morandi-border text-morandi-text text-xs rounded-md px-2.5 py-1 focus:outline-none focus:border-morandi-slate max-w-[200px] sm:max-w-xs">
+                            <option value="">-- 請先選擇或新增頻道 --</option>
+                        </select>
+                        <button id="btnSingleUnmute" onclick="unmuteSinglePlayer()" class="px-2.5 py-1 rounded-md text-xs bg-morandi-sage/20 text-morandi-sage border border-morandi-sage/50 hover:bg-morandi-sage hover:text-white transition shrink-0">
+                            🔊 解除靜音
+                        </button>
+                        <button id="btnSinglePopup" onclick="popupCurrentSingleChannel()" class="px-2.5 py-1 rounded-md text-xs bg-morandi-card hover:bg-morandi-border text-morandi-amber border border-morandi-border transition shrink-0" title="若官方禁止嵌入導致黑屏，可點此開啟無邊框獨立小視窗觀看">
+                            🪟 彈出小視窗
+                        </button>
+                    </div>
+                    <div id="singleNowPlayingArtist" class="text-xs text-morandi-amber font-medium truncate hidden sm:block"></div>
+                </div>
+
+                <!-- 單一播放器主舞台 -->
+                <div class="flex-1 relative bg-morandi-bg flex items-center justify-center overflow-hidden">
+                    <div id="singlePlayerWrapper" class="w-full h-full relative yt-player-container"></div>
+                    <!-- 空狀態提示 -->
+                    <div id="singleEmptyPlaceholder" class="absolute inset-0 flex flex-col items-center justify-center p-6 text-center pointer-events-none">
+                        <div class="w-16 h-16 rounded-2xl bg-morandi-panel border border-morandi-border flex items-center justify-center text-2xl mb-3">📡</div>
+                        <p class="text-sm sm:text-base font-medium text-morandi-text mb-1">尚未選擇直播頻道或尚未貼上直播網址</p>
+                        <p class="text-xs text-morandi-muted max-w-md leading-relaxed">已為您預載「臺北、桃園、大新竹、雲林、高雄」五縣市頻道！<br>請在右側「📺 直播頻道設定」點擊各縣市的「編輯」貼上 YouTube 直播網址即可開始觀看。</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 視圖 2：四分割雷達監控 (2x2 網格，支援 Hover 聽音) -->
+            <div id="quadViewContainer" class="hidden w-full h-full grid grid-cols-1 sm:grid-cols-2 grid-rows-4 sm:grid-rows-2 gap-1.5 p-1.5 bg-morandi-bg">
+                <!-- 4 個雷達視窗由 JS 動態渲染 -->
+            </div>
+        </section>
+
+        <!-- 右側：可收合側邊欄 -->
+        <aside id="rightSidebar" class="w-full sm:w-[400px] lg:w-[430px] bg-morandi-panel border-l border-morandi-border flex flex-col shrink-0 transition-all duration-300 z-20 absolute sm:relative inset-0 sm:inset-auto">
+            
+            <!-- 撞期預警狀態列 (若有衝突自動醒目亮起) -->
+            <div id="conflictAlertBox" class="hidden bg-morandi-rose/20 border-b border-morandi-rose px-3 py-2 flex items-start gap-2">
+                <span class="text-morandi-rose text-sm mt-0.5">⚠️</span>
+                <div class="flex-1 text-xs">
+                    <div class="font-bold text-morandi-rose">偵測到 <span id="conflictCount">0</span> 組跨台時段衝突（間隔 &lt; 10 分鐘）</div>
+                    <div id="conflictDetailText" class="text-morandi-text/90 mt-0.5 leading-relaxed"></div>
+                </div>
+            </div>
+
+            <!-- 側邊欄分頁籤切換 -->
+            <div class="grid grid-cols-2 border-b border-morandi-border bg-morandi-bg/50 shrink-0">
+                <button id="tabBtnSchedule" onclick="switchSidebarTab('schedule')" class="py-2.5 text-xs font-semibold border-b-2 border-morandi-amber text-morandi-text transition flex items-center justify-center gap-1.5">
+                    <span>📅</span>
+                    <span>我的追星時刻表</span>
+                    <span id="scheduleCountBadge" class="px-1.5 py-0.2 rounded-full bg-morandi-card text-[10px] text-morandi-muted">0</span>
+                </button>
+                <button id="tabBtnChannels" onclick="switchSidebarTab('channels')" class="py-2.5 text-xs font-semibold border-b-2 border-transparent text-morandi-muted hover:text-morandi-text transition flex items-center justify-center gap-1.5">
+                    <span>📺</span>
+                    <span>直播頻道設定</span>
+                    <span id="channelCountBadge" class="px-1.5 py-0.2 rounded-full bg-morandi-card text-[10px] text-morandi-muted">0</span>
+                </button>
+            </div>
+
+            <!-- 分頁 1：我的追星時刻表 -->
+            <div id="panelSchedule" class="flex-1 flex flex-col overflow-hidden">
+                <!-- 時刻表操作工具列 -->
+                <div class="p-2.5 border-b border-morandi-border bg-morandi-panel space-y-2 shrink-0">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <button onclick="openAddSingleScheduleModal()" class="px-2.5 py-1.5 rounded-lg bg-morandi-slate hover:bg-morandi-slate/80 text-white text-xs font-medium transition">
+                            + 單筆新增
+                        </button>
+                        <button onclick="openModal('modalBatchText')" class="px-2.5 py-1.5 rounded-lg bg-morandi-card hover:bg-morandi-border border border-morandi-border text-morandi-text text-xs font-medium transition">
+                            📝 批次貼上
+                        </button>
+                        <button onclick="openModal('modalOcrImport')" class="px-2.5 py-1.5 rounded-lg bg-morandi-card hover:bg-morandi-border border border-morandi-border text-morandi-amber text-xs font-medium transition">
+                            🖼️ 圖片匯入
+                        </button>
+                        <div class="ml-auto flex items-center gap-1">
+                            <button onclick="reloadPreset2027Data()" class="px-2 py-1.5 rounded-lg bg-morandi-card hover:bg-morandi-border border border-morandi-border text-[11px] text-morandi-sage" title="重新載入臺北、桃園、大新竹、雲林、高雄、臺東 2027 卡司表">
+                                📥 六縣市卡司
+                            </button>
+                            <button onclick="exportJsonBackup()" class="px-2 py-1.5 rounded-lg bg-morandi-card hover:bg-morandi-border border border-morandi-border text-[11px] text-morandi-muted hover:text-morandi-text" title="匯出 JSON 備份">
+                                匯出
+                            </button>
+                            <label class="px-2 py-1.5 rounded-lg bg-morandi-card hover:bg-morandi-border border border-morandi-border text-[11px] text-morandi-muted hover:text-morandi-text cursor-pointer" title="匯入 JSON 備份">
+                                匯入
+                                <input type="file" accept=".json" onchange="importJsonBackup(event)" class="hidden">
+                            </label>
+                        </div>
+                    </div>
+
+                    <!-- 縣市快速篩選列 -->
+                    <div id="channelFilterBar" class="flex items-center gap-1 overflow-x-auto pb-0.5 text-[11px]">
+                        <!-- 動態產生縣市篩選膠囊 -->
+                    </div>
+
+                    <!-- 關注模式篩選切換 -->
+                    <div class="flex items-center justify-between pt-1 border-t border-morandi-border/60 text-[11px]">
+                        <button id="btnToggleStarredOnly" onclick="toggleStarredFilter()" class="flex items-center gap-1 px-2 py-0.5 rounded bg-morandi-bg border border-morandi-border text-morandi-muted hover:text-morandi-amber transition">
+                            <span>☆</span>
+                            <span>只顯示已關注 (⭐) 藝人</span>
+                        </button>
+                        <span class="text-morandi-muted text-[10px]">僅 ⭐ 藝人會觸發切台與衝突警告</span>
+                    </div>
+                </div>
+
+                <!-- 時刻表列表捲動區 -->
+                <div id="scheduleListContainer" class="flex-1 overflow-y-auto p-3 space-y-2"></div>
+            </div>
+
+            <!-- 分頁 2：直播頻道設定 -->
+            <div id="panelChannels" class="hidden flex-1 flex flex-col overflow-hidden">
+                <!-- 新增/編輯頻道表單 -->
+                <div class="p-3 border-b border-morandi-border bg-morandi-panel space-y-2.5 shrink-0">
+                    <div class="flex items-center justify-between">
+                        <span id="channelFormTitle" class="text-xs font-bold text-morandi-text">新增直播頻道</span>
+                        <button id="btnCancelEditChannel" onclick="resetChannelForm()" class="hidden text-xs text-morandi-muted hover:text-morandi-text">取消編輯</button>
+                    </div>
+                    <input type="hidden" id="editChannelId" value="">
+                    <div>
+                        <label class="block text-[11px] text-morandi-muted mb-1">縣市 / 頻道名稱</label>
+                        <input type="text" id="inputChannelName" placeholder="例如：高雄夢時代、台北101、台視主頻" class="w-full bg-morandi-card border border-morandi-border rounded-lg px-3 py-1.5 text-xs text-morandi-text placeholder-morandi-muted/50 focus:outline-none focus:border-morandi-slate">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] text-morandi-muted mb-1">YouTube 網址 / Video ID / 完整 &lt;iframe&gt; 嵌入碼</label>
+                        <textarea id="inputChannelEmbed" rows="2" placeholder="可貼上 YouTube 網址、Video ID 或完整 <iframe> 嵌入碼" class="w-full bg-morandi-card border border-morandi-border rounded-lg px-3 py-1.5 text-xs text-morandi-text placeholder-morandi-muted/50 focus:outline-none focus:border-morandi-slate resize-none"></textarea>
+                    </div>
+                    <div class="flex items-center justify-between gap-2">
+                        <span id="embedParsePreview" class="text-[11px] text-morandi-sage truncate"></span>
+                        <button onclick="saveChannel()" class="px-3.5 py-1.5 rounded-lg bg-morandi-sage hover:bg-morandi-sage/80 text-morandi-bg font-bold text-xs transition shrink-0">
+                            儲存頻道
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 已儲存頻道列表 -->
+                <div id="channelListContainer" class="flex-1 overflow-y-auto p-3 space-y-2"></div>
+            </div>
+        </aside>
+    </main>
+
+    <!-- ==================== 互動視窗 (Modals) ==================== -->
+
+    <!-- Modal 1: 單筆新增/編輯行程 -->
+    <div id="modalAddSingle" class="hidden fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div class="bg-morandi-panel border border-morandi-border rounded-xl w-full max-w-md p-4 space-y-3 shadow-2xl">
+            <div class="flex items-center justify-between border-b border-morandi-border pb-2">
+                <h3 id="singleModalTitle" class="font-bold text-sm text-morandi-text">新增追星行程</h3>
+                <button onclick="closeModal('modalAddSingle')" class="text-morandi-muted hover:text-white text-sm">✕</button>
+            </div>
+            <input type="hidden" id="editScheduleId" value="">
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-xs text-morandi-muted mb-1">登台時間 (HH:mm，未公布可留空)</label>
+                    <input type="time" id="schedTime" class="w-full bg-morandi-card border border-morandi-border rounded-lg px-3 py-1.5 text-xs text-morandi-text focus:outline-none focus:border-morandi-slate">
+                </div>
+                <div>
+                    <label class="block text-xs text-morandi-muted mb-1">提前提醒 (分鐘)</label>
+                    <select id="schedNotifyMin" class="w-full bg-morandi-card border border-morandi-border rounded-lg px-3 py-1.5 text-xs text-morandi-text focus:outline-none focus:border-morandi-slate">
+                        <option value="1">1 分鐘前</option>
+                        <option value="3" selected>3 分鐘前</option>
+                        <option value="5">5 分鐘前</option>
+                        <option value="10">10 分鐘前</option>
+                        <option value="0">準點提醒 (0 分)</option>
+                    </select>
+                </div>
+            </div>
+            <div>
+                <label class="block text-xs text-morandi-muted mb-1">藝人 / 表演團體名稱</label>
+                <input type="text" id="schedArtist" placeholder="例如：告五人、Energy、動力火車" class="w-full bg-morandi-card border border-morandi-border rounded-lg px-3 py-1.5 text-xs text-morandi-text focus:outline-none focus:border-morandi-slate">
+            </div>
+            <div>
+                <label class="block text-xs text-morandi-muted mb-1">對應直播頻道</label>
+                <select id="schedChannelId" class="w-full bg-morandi-card border border-morandi-border rounded-lg px-3 py-1.5 text-xs text-morandi-text focus:outline-none focus:border-morandi-slate">
+                </select>
+            </div>
+            <div class="flex justify-end gap-2 pt-2 border-t border-morandi-border">
+                <button onclick="closeModal('modalAddSingle')" class="px-3 py-1.5 rounded-lg bg-morandi-card text-xs text-morandi-muted hover:text-white">取消</button>
+                <button onclick="saveSingleSchedule()" class="px-4 py-1.5 rounded-lg bg-morandi-slate text-white text-xs font-bold hover:bg-morandi-slate/80">確認儲存</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal 2: 多行文字批次新增 -->
+    <div id="modalBatchText" class="hidden fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div class="bg-morandi-panel border border-morandi-border rounded-xl w-full max-w-lg p-4 space-y-3 shadow-2xl">
+            <div class="flex items-center justify-between border-b border-morandi-border pb-2">
+                <h3 class="font-bold text-sm text-morandi-text">📝 多行文字批次解析匯入</h3>
+                <button onclick="closeModal('modalBatchText')" class="text-morandi-muted hover:text-white text-sm">✕</button>
+            </div>
+            <p class="text-xs text-morandi-muted leading-relaxed">
+                每行一筆，支援格式：<code class="bg-morandi-bg px-1.5 py-0.5 rounded text-morandi-amber">23:30 告五人 高雄</code> 或 <code class="bg-morandi-bg px-1.5 py-0.5 rounded text-morandi-amber">00:15 動力火車 台北</code>（系統會自動比對已建立的頻道名稱）。
+            </p>
+            <textarea id="batchRawInput" rows="5" placeholder="21:30 盧廣仲 台北&#10;23:35 告五人 高雄&#10;00:10 玖壹壹 台中" class="w-full bg-morandi-card border border-morandi-border rounded-lg p-3 text-xs text-morandi-text font-mono focus:outline-none focus:border-morandi-slate"></textarea>
+            <div class="flex items-center justify-between">
+                <button onclick="previewBatchText()" class="px-3 py-1.5 rounded-lg bg-morandi-card border border-morandi-border hover:border-morandi-amber text-xs text-morandi-amber font-medium">
+                    🔍 解析預覽
+                </button>
+                <span id="batchPreviewCount" class="text-xs text-morandi-muted"></span>
+            </div>
+            <div id="batchPreviewList" class="max-h-40 overflow-y-auto space-y-1.5 bg-morandi-bg p-2 rounded-lg border border-morandi-border hidden"></div>
+            <div class="flex justify-end gap-2 pt-2 border-t border-morandi-border">
+                <button onclick="closeModal('modalBatchText')" class="px-3 py-1.5 rounded-lg bg-morandi-card text-xs text-morandi-muted hover:text-white">取消</button>
+                <button id="btnConfirmBatch" onclick="confirmBatchImport()" disabled class="px-4 py-1.5 rounded-lg bg-morandi-sage disabled:opacity-40 text-morandi-bg text-xs font-bold">確認寫入時刻表</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal 3: 圖片匯入與 OCR 草稿校對區 -->
+    <div id="modalOcrImport" class="hidden fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div class="bg-morandi-panel border border-morandi-border rounded-xl w-full max-w-3xl max-h-[90vh] flex flex-col p-4 space-y-3 shadow-2xl">
+            <div class="flex items-center justify-between border-b border-morandi-border pb-2 shrink-0">
+                <h3 class="font-bold text-sm text-morandi-text">🖼️ 節目表圖片匯入與草稿校對區</h3>
+                <button onclick="closeModal('modalOcrImport')" class="text-morandi-muted hover:text-white text-sm">✕</button>
+            </div>
+
+            <!-- 圖片拖曳 / 上傳區 -->
+            <div id="ocrDropZone" onclick="document.getElementById('ocrFileInput').click()" class="border-2 border-dashed border-morandi-border hover:border-morandi-amber rounded-xl p-4 text-center cursor-pointer transition bg-morandi-bg/50 shrink-0">
+                <input type="file" id="ocrFileInput" accept="image/*" onchange="handleOcrFileSelect(event)" class="hidden">
+                <p class="text-xs text-morandi-text font-medium">點擊選擇節目表截圖，或直接將圖片拖曳至此處</p>
+                <p class="text-[11px] text-morandi-muted mt-1">支援瀏覽器端繁體中文 OCR 自動辨識，並提供圖片對照與草稿手動微調</p>
+            </div>
+
+            <!-- OCR 進度與錯誤提示 -->
+            <div id="ocrStatusBox" class="hidden px-3 py-2 rounded-lg text-xs border"></div>
+
+            <!-- 對照編輯主區：左側圖片預覽 + 右側草稿清單 -->
+            <div class="flex-1 grid grid-cols-1 md:grid-cols-2 gap-3 overflow-hidden min-h-[220px]">
+                <!-- 左側：圖片對照區 -->
+                <div class="bg-morandi-bg border border-morandi-border rounded-lg p-2 flex flex-col overflow-hidden">
+                    <div class="text-[11px] text-morandi-muted mb-1 flex justify-between">
+                        <span>原始圖片對照</span>
+                        <span id="ocrImageName" class="truncate max-w-[160px]"></span>
+                    </div>
+                    <div class="flex-1 overflow-auto flex items-center justify-center">
+                        <img id="ocrPreviewImg" src="" alt="節目表預覽" class="hidden max-w-full h-auto rounded">
+                        <span id="ocrImgEmptyText" class="text-xs text-morandi-muted/50">尚未載入圖片</span>
+                    </div>
+                </div>
+
+                <!-- 右側：OCR 草稿核對與手動校正區 -->
+                <div class="bg-morandi-bg border border-morandi-border rounded-lg p-2 flex flex-col overflow-hidden">
+                    <div class="flex items-center justify-between mb-1.5 shrink-0">
+                        <span class="text-[11px] font-bold text-morandi-amber">草稿區（請核對後再寫入）</span>
+                        <button onclick="addEmptyOcrDraftRow()" class="px-2 py-0.5 rounded bg-morandi-card hover:bg-morandi-border text-[11px] text-morandi-text">+ 手動補一列</button>
+                    </div>
+                    <div id="ocrDraftList" class="flex-1 overflow-y-auto space-y-1.5 pr-1">
+                        <div class="text-xs text-morandi-muted/60 text-center py-8">上傳圖片後將自動擷取時間與藝人，您亦可直接在此手動對照輸入</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex items-center justify-between pt-2 border-t border-morandi-border shrink-0">
+                <div class="flex items-center gap-2 text-xs">
+                    <span class="text-morandi-muted">預設匯入頻道：</span>
+                    <select id="ocrDefaultChannelSelect" class="bg-morandi-card border border-morandi-border rounded px-2 py-1 text-xs text-morandi-text"></select>
+                </div>
+                <div class="flex gap-2">
+                    <button onclick="closeModal('modalOcrImport')" class="px-3 py-1.5 rounded-lg bg-morandi-card text-xs text-morandi-muted hover:text-white">關閉</button>
+                    <button onclick="commitOcrDraftsToSchedule()" class="px-4 py-1.5 rounded-lg bg-morandi-sage text-morandi-bg text-xs font-bold hover:bg-morandi-sage/80">確認加入時刻表</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 全域輕量提示氣泡 (取代 alert) -->
+    <div id="toastContainer" class="fixed bottom-4 left-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- ==================== 核心 JavaScript 邏輯 ==================== -->
+    <script>
+        /**
+         * 1. 全域狀態管理
+         */
+        const STORAGE_KEY = 'nye_2026_2027_radar_state_v2';
+
+        let appState = {
+            channels: [],
+            schedules: [],
+            settings: {
+                autoSwitch: true,
+                viewMode: 'single',
+                singleChannelId: '',
+                quadChannelIds: ['', '', '', ''],
+                filterChannelId: 'ALL',
+                onlyStarred: false
+            }
+        };
+
+        // 播放器實例管理
+        let ytApiReady = false;
+        let singlePlayerInstance = null;
+        let quadPlayerInstances = [null, null, null, null];
+        let audioCtx = null;
+        let parsedBatchBuffer = [];
+        let ocrDraftItems = [];
+
+        /**
+         * 2. 預載 2027 六縣市跨年頻道與節目卡司 (依據使用者提供之官方海報/資訊)
+         */
+        function loadDefault2027FiveCities(forceReset = false) {
+            if (!forceReset && (appState.channels.length > 0 || appState.schedules.length > 0)) {
+                return;
+            }
+
+            const defaultChannels = [
+                { id: 'ch_taipei', name: '臺北最HIGH新年城', type: 'youtube', videoId: '', rawUrl: '', originalInput: '' },
+                { id: 'ch_taoyuan', name: '桃園跨年晚會', type: 'youtube', videoId: '', rawUrl: '', originalInput: '' },
+                { id: 'ch_hsinchu', name: '大新竹跨年晚會', type: 'youtube', videoId: '', rawUrl: '', originalInput: '' },
+                { id: 'ch_yunlin', name: '雲林跨年晚會', type: 'youtube', videoId: '', rawUrl: '', originalInput: '' },
+                { id: 'ch_kaohsiung', name: '高雄雄嗨趴跨年', type: 'youtube', videoId: '', rawUrl: '', originalInput: '' },
+                { id: 'ch_taitung', name: '臺東東漂跨年晚會', type: 'youtube', videoId: '', rawUrl: '', originalInput: '' }
+            ];
+
+            // 若為重新載入卡司，保留使用者已經填過的 YouTube 直播網址
+            if (forceReset) {
+                defaultChannels.forEach(dc => {
+                    const existing = appState.channels.find(c => c.id === dc.id || c.name.includes(dc.name.slice(0, 2)));
+                    if (existing && (existing.videoId || existing.rawUrl)) {
+                        dc.type = existing.type;
+                        dc.videoId = existing.videoId;
+                        dc.rawUrl = existing.rawUrl;
+                        dc.originalInput = existing.originalInput;
+                    }
+                });
+                const customChannels = appState.channels.filter(c => !defaultChannels.some(dc => dc.id === c.id));
+                appState.channels = [...defaultChannels, ...customChannels];
+                appState.schedules = appState.schedules.filter(s => !s.id.startsWith('preset_2027_'));
+            } else {
+                appState.channels = defaultChannels;
+            }
+
+            const rawSchedules = [
+                // 桃園跨年晚會 (精確時間)
+                { ch: 'ch_taoyuan', time: '19:00', artist: '高爾宣OSN', order: 1 },
+                { ch: 'ch_taoyuan', time: '19:20', artist: '蕭景鴻(阿弟)', order: 2 },
+                { ch: 'ch_taoyuan', time: '19:40', artist: '玖壹壹', order: 3 },
+                { ch: 'ch_taoyuan', time: '20:10', artist: '蕭煌奇', order: 4 },
+                { ch: 'ch_taoyuan', time: '20:40', artist: 'U:NUS', order: 5 },
+                { ch: 'ch_taoyuan', time: '21:10', artist: '鳳小岳 & 壓克力柿子', order: 6 },
+                { ch: 'ch_taoyuan', time: '21:40', artist: '楊乃文', order: 7 },
+                { ch: 'ch_taoyuan', time: '22:10', artist: '蘇慧倫', order: 8 },
+                { ch: 'ch_taoyuan', time: '22:40', artist: '安心亞', order: 9 },
+                { ch: 'ch_taoyuan', time: '23:00', artist: '八三夭', order: 10 },
+                { ch: 'ch_taoyuan', time: '00:05', artist: 'GX 鼓鼓呂思緯 & 蕭秉治', order: 11 },
+
+                // 大新竹跨年晚會 (精確時間)
+                { ch: 'ch_hsinchu', time: '19:00', artist: '香蕉哥哥', order: 1 },
+                { ch: 'ch_hsinchu', time: '19:30', artist: 'L!ght Girls', order: 2 },
+                { ch: 'ch_hsinchu', time: '20:03', artist: '黃宇寒 Han', order: 3 },
+                { ch: 'ch_hsinchu', time: '20:20', artist: '呂士軒', order: 4 },
+                { ch: 'ch_hsinchu', time: '20:50', artist: '郭家瑋', order: 5 },
+                { ch: 'ch_hsinchu', time: '21:20', artist: '王齊麟', order: 6 },
+                { ch: 'ch_hsinchu', time: '21:50', artist: '鼓鼓 呂思緯', order: 7 },
+                { ch: 'ch_hsinchu', time: '22:20', artist: '南珉貞', order: 8 },
+                { ch: 'ch_hsinchu', time: '22:50', artist: '陳華', order: 9 },
+                { ch: 'ch_hsinchu', time: '23:20', artist: '蕭煌奇', order: 10 },
+                { ch: 'ch_hsinchu', time: '23:59', artist: '跨年倒數儀式 + 煙火秀', order: 11 },
+                { ch: 'ch_hsinchu', time: '00:05', artist: 'Ozone', order: 12 },
+
+                // 臺北最HIGH新年城 (依海報出場順序，時間待公布)
+                { ch: 'ch_taipei', time: '--:--', artist: '八三夭 (開場)', order: 1 },
+                { ch: 'ch_taipei', time: '--:--', artist: '5566', order: 2 },
+                { ch: 'ch_taipei', time: '--:--', artist: '捷運盃街舞青年組冠軍 THE phoenix', order: 3 },
+                { ch: 'ch_taipei', time: '--:--', artist: 'Gummy B', order: 4 },
+                { ch: 'ch_taipei', time: '--:--', artist: '孫盛希', order: 5 },
+                { ch: 'ch_taipei', time: '--:--', artist: 'Dragon Beauties 小龍女', order: 6 },
+                { ch: 'ch_taipei', time: '--:--', artist: '麋先生 MIXER', order: 7 },
+                { ch: 'ch_taipei', time: '--:--', artist: '捷運盃街舞成人組冠軍 FRESUKI', order: 8 },
+                { ch: 'ch_taipei', time: '--:--', artist: '戴愛玲', order: 9 },
+                { ch: 'ch_taipei', time: '--:--', artist: 'YENA', order: 10 },
+                { ch: 'ch_taipei', time: '--:--', artist: 'A-Lin (倒數前壓軸)', order: 11 },
+                { ch: 'ch_taipei', time: '23:59', artist: '跨年倒數 + 台北101新年大秀', order: 12 },
+                { ch: 'ch_taipei', time: '00:05', artist: '盧廣仲 (跨後壓軸)', order: 13 },
+
+                // 雲林跨年晚會 (依資訊順序)
+                { ch: 'ch_yunlin', time: '--:--', artist: '蕭秉治', order: 1 },
+                { ch: 'ch_yunlin', time: '--:--', artist: '小男孩樂團', order: 2 },
+                { ch: 'ch_yunlin', time: '--:--', artist: '阿跨面', order: 3 },
+                { ch: 'ch_yunlin', time: '--:--', artist: 'BK', order: 4 },
+                { ch: 'ch_yunlin', time: '--:--', artist: '卓文萱', order: 5 },
+                { ch: 'ch_yunlin', time: '--:--', artist: '李子森', order: 6 },
+                { ch: 'ch_yunlin', time: '--:--', artist: '李千娜', order: 7 },
+                { ch: 'ch_yunlin', time: '--:--', artist: '陳勢安 (倒數前)', order: 8 },
+                { ch: 'ch_yunlin', time: '23:59', artist: '雲林跨年倒數', order: 9 },
+                { ch: 'ch_yunlin', time: '00:05', artist: '理想混蛋 (倒數後)', order: 10 },
+
+                // 高雄雄嗨趴跨年 (依陣容名單)
+                { ch: 'ch_kaohsiung', time: '--:--', artist: '孫淑媚 (開場亮點)', order: 1 },
+                { ch: 'ch_kaohsiung', time: '--:--', artist: 'FLOW (日本) & TRASH 跨國合作', order: 2 },
+                { ch: 'ch_kaohsiung', time: '--:--', artist: '宇宙人', order: 3 },
+                { ch: 'ch_kaohsiung', time: '--:--', artist: '彭佳慧', order: 4 },
+                { ch: 'ch_kaohsiung', time: '--:--', artist: '許富凱', order: 5 },
+                { ch: 'ch_kaohsiung', time: '--:--', artist: 'Bii 畢書盡', order: 6 },
+                { ch: 'ch_kaohsiung', time: '--:--', artist: 'Janice 閻奕格', order: 7 },
+                { ch: 'ch_kaohsiung', time: '--:--', artist: 'Ozone (高雄限定組曲)', order: 8 },
+                { ch: 'ch_kaohsiung', time: '--:--', artist: 'HUR+', order: 9 },
+                { ch: 'ch_kaohsiung', time: '--:--', artist: 'Wing Stars 啦啦隊 (含安芝儇、MINGO)', order: 10 },
+
+                // 臺東東漂跨年晚會 (精確時間)
+                { ch: 'ch_taitung', time: '17:30', artist: '徐佳瑩', order: 1 },
+                { ch: 'ch_taitung', time: '18:40', artist: '彭佳慧', order: 2 },
+                { ch: 'ch_taitung', time: '19:50', artist: '滅火器', order: 3 },
+                { ch: 'ch_taitung', time: '21:00', artist: '蔡健雅', order: 4 },
+                { ch: 'ch_taitung', time: '22:00', artist: '韋禮安', order: 5 },
+                { ch: 'ch_taitung', time: '23:10', artist: '告五人', order: 6 },
+                { ch: 'ch_taitung', time: '00:00', artist: '跨年焰火秀', order: 7 },
+                { ch: 'ch_taitung', time: '00:10', artist: '圭賢', order: 8 },
+                { ch: 'ch_taitung', time: '00:40', artist: 'K歌金曲大包廂 SAYA張惠春', order: 9 }
+            ];
+
+            // 寫入行程 (預設 starred: false，讓使用者自由勾選要追蹤的本命藝人)
+            rawSchedules.forEach((item, idx) => {
+                appState.schedules.push({
+                    id: `preset_2027_${item.ch}_${idx}`,
+                    dateTime: item.time,
+                    sortOrder: item.order,
+                    artist: item.artist,
+                    channelId: item.ch,
+                    notifyBeforeMin: 3,
+                    starred: false,
+                    done: false,
+                    notifiedPre: false,
+                    notifiedStart: false
+                });
+            });
+
+            if (!appState.settings.singleChannelId) {
+                appState.settings.singleChannelId = 'ch_taipei';
+            }
+            appState.settings.quadChannelIds = ['ch_taipei', 'ch_taoyuan', 'ch_hsinchu', 'ch_kaohsiung'];
+            saveToLocalStorage();
+        }
+
+        function reloadPreset2027Data() {
+            loadDefault2027FiveCities(true);
+            renderChannelList();
+            renderChannelSelects();
+            renderChannelFilterBar();
+            renderScheduleList();
+            renderQuadGrid();
+            showToast('已重新載入 2027 六縣市頻道與卡司表！', 'success');
+        }
+
+        /**
+         * 3. 初始化與 YouTube IFrame API 載入
+         */
+        window.addEventListener('DOMContentLoaded', () => {
+            loadFromLocalStorage();
+            loadDefault2027FiveCities(false);
+            setupInputLivePreview();
+            setupDragAndDropOcr();
+            renderAllUI();
+            loadYouTubeIframeAPI();
+            startMasterClockLoop();
+        });
+
+        function loadYouTubeIframeAPI() {
+            if (window.YT && window.YT.Player) {
+                onYouTubeIframeAPIReady();
+                return;
+            }
+            const tag = document.createElement('script');
+            tag.src = 'https://www.youtube.com/iframe_api';
+            const firstScriptTag = document.getElementsByTagName('script')[0];
+            firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
+        }
+
+        window.onYouTubeIframeAPIReady = function () {
+            ytApiReady = true;
+            renderMainStagePlayers();
+        };
+
+        /**
+         * 4. localStorage 存取
+         */
+        function loadFromLocalStorage() {
+            try {
+                const saved = localStorage.getItem(STORAGE_KEY);
+                if (saved) {
+                    const parsed = JSON.parse(saved);
+                    appState.channels = Array.isArray(parsed.channels) ? parsed.channels : [];
+                    appState.schedules = Array.isArray(parsed.schedules) ? parsed.schedules : [];
+                    if (parsed.settings) {
+                        appState.settings = { ...appState.settings, ...parsed.settings };
+                    }
+                }
+            } catch (err) {
+                console.error('讀取 localStorage 失敗:', err);
+            }
+        }
+
+        function saveToLocalStorage() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+            } catch (err) {
+                console.error('寫入 localStorage 失敗:', err);
+                showToast('儲存失敗，瀏覽器儲存空間可能已滿', 'error');
+            }
+        }
+
+        /**
+         * 5. YouTube 嵌入碼與網址安全解析引擎
+         */
+        function parseEmbedInput(rawInput) {
+            const trimmed = (rawInput || '').trim();
+            if (!trimmed) {
+                return { type: 'invalid', reason: '請輸入網址、Video ID 或嵌入碼' };
+            }
+
+            let extractedUrl = trimmed;
+
+            if (trimmed.toLowerCase().includes('<iframe')) {
+                try {
+                    const parser = new DOMParser();
+                    const doc = parser.parseFromString(trimmed, 'text/html');
+                    const iframeEl = doc.querySelector('iframe');
+                    if (iframeEl && iframeEl.getAttribute('src')) {
+                        extractedUrl = iframeEl.getAttribute('src').trim();
+                    } else {
+                        const srcMatch = trimmed.match(/src\s*=\s*["']([^"']+)["']/i);
+                        if (srcMatch && srcMatch[1]) {
+                            extractedUrl = srcMatch[1].trim();
+                        } else {
+                            return { type: 'invalid', reason: '無法從 <iframe> 中找到有效的 src 網址' };
+                        }
+                    }
+                } catch (e) {
+                    return { type: 'invalid', reason: 'HTML 嵌入碼格式解析錯誤' };
+                }
+            }
+
+            if (/^[a-zA-Z0-9_-]{11}$/.test(extractedUrl)) {
+                return { type: 'youtube', videoId: extractedUrl, originalInput: trimmed };
+            }
+
+            const ytRegex = /(?:youtube\.com\/(?:watch\?v=|embed\/|v\/|live\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/i;
+            const ytMatch = extractedUrl.match(ytRegex);
+            if (ytMatch && ytMatch[1]) {
+                return { type: 'youtube', videoId: ytMatch[1], originalInput: trimmed };
+            }
+
+            try {
+                const urlObj = new URL(extractedUrl.startsWith('//') ? 'https:' + extractedUrl : extractedUrl);
+                if (urlObj.protocol === 'http:' || urlObj.protocol === 'https:') {
+                    return { type: 'external', rawUrl: urlObj.href, originalInput: trimmed };
+                }
+            } catch (e) {
+                // 非合法 URL
+            }
+
+            return { type: 'invalid', reason: '無法辨識為有效的 YouTube ID、網址或嵌入碼' };
+        }
+
+        function setupInputLivePreview() {
+            const inputEl = document.getElementById('inputChannelEmbed');
+            const previewEl = document.getElementById('embedParsePreview');
+            inputEl.addEventListener('input', () => {
+                const val = inputEl.value.trim();
+                if (!val) {
+                    previewEl.textContent = '';
+                    return;
+                }
+                const parsed = parseEmbedInput(val);
+                if (parsed.type === 'youtube') {
+                    previewEl.className = 'text-[11px] text-morandi-sage truncate';
+                    previewEl.textContent = `✓ 已安全萃取 YouTube ID: ${parsed.videoId}`;
+                } else if (parsed.type === 'external') {
+                    previewEl.className = 'text-[11px] text-morandi-amber truncate';
+                    previewEl.textContent = `⚠ 外部嵌入網址 (無法自動控制靜音)`;
+                } else {
+                    previewEl.className = 'text-[11px] text-morandi-rose truncate';
+                    previewEl.textContent = `✕ ${parsed.reason}`;
+                }
+            });
+        }
+
+        /**
+         * 6. 直播頻道 CRUD 管理
+         */
+        function saveChannel() {
+            const editId = document.getElementById('editChannelId').value;
+            const name = document.getElementById('inputChannelName').value.trim();
+            const rawEmbed = document.getElementById('inputChannelEmbed').value.trim();
+
+            if (!name) {
+                showToast('請輸入縣市或頻道名稱', 'error');
+                return;
+            }
+            if (!rawEmbed) {
+                showToast('請貼上 YouTube 網址、Video ID 或嵌入碼', 'error');
+                return;
+            }
+
+            const parsed = parseEmbedInput(rawEmbed);
+            if (parsed.type === 'invalid') {
+                showToast(parsed.reason, 'error');
+                return;
+            }
+
+            if (editId) {
+                const idx = appState.channels.findIndex(c => c.id === editId);
+                if (idx !== -1) {
+                    appState.channels[idx] = {
+                        ...appState.channels[idx],
+                        name,
+                        type: parsed.type,
+                        videoId: parsed.videoId || '',
+                        rawUrl: parsed.rawUrl || '',
+                        originalInput: rawEmbed
+                    };
+                    showToast(`已更新頻道「${name}」`, 'success');
+                }
+            } else {
+                const newChannel = {
+                    id: 'ch_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
+                    name,
+                    type: parsed.type,
+                    videoId: parsed.videoId || '',
+                    rawUrl: parsed.rawUrl || '',
+                    originalInput: rawEmbed
+                };
+                appState.channels.push(newChannel);
+                if (!appState.settings.singleChannelId) {
+                    appState.settings.singleChannelId = newChannel.id;
+                }
+                const emptySlot = appState.settings.quadChannelIds.findIndex(id => !id);
+                if (emptySlot !== -1) {
+                    appState.settings.quadChannelIds[emptySlot] = newChannel.id;
+                }
+                showToast(`已新增頻道「${name}」`, 'success');
+            }
+
+            resetChannelForm();
+            saveToLocalStorage();
+            renderChannelList();
+            renderChannelSelects();
+            renderChannelFilterBar();
+            renderScheduleList();
+            renderMainStagePlayers();
+        }
+
+        function editChannel(id) {
+            const ch = appState.channels.find(c => c.id === id);
+            if (!ch) return;
+            switchSidebarTab('channels');
+            document.getElementById('editChannelId').value = ch.id;
+            document.getElementById('inputChannelName').value = ch.name;
+            document.getElementById('inputChannelEmbed').value = ch.originalInput || ch.videoId || ch.rawUrl;
+            document.getElementById('channelFormTitle').textContent = `貼上直播網址：${ch.name}`;
+            document.getElementById('btnCancelEditChannel').classList.remove('hidden');
+            document.getElementById('inputChannelEmbed').focus();
+            document.getElementById('inputChannelEmbed').dispatchEvent(new Event('input'));
+        }
+
+        function deleteChannel(id) {
+            appState.channels = appState.channels.filter(c => c.id !== id);
+            if (appState.settings.singleChannelId === id) {
+                appState.settings.singleChannelId = appState.channels[0] ? appState.channels[0].id : '';
+            }
+            appState.settings.quadChannelIds = appState.settings.quadChannelIds.map(qid => qid === id ? '' : qid);
+            saveToLocalStorage();
+            renderChannelList();
+            renderChannelSelects();
+            renderChannelFilterBar();
+            renderScheduleList();
+            renderMainStagePlayers();
+            showToast('已刪除該頻道', 'info');
+        }
+
+        function resetChannelForm() {
+            document.getElementById('editChannelId').value = '';
+            document.getElementById('inputChannelName').value = '';
+            document.getElementById('inputChannelEmbed').value = '';
+            document.getElementById('embedParsePreview').textContent = '';
+            document.getElementById('channelFormTitle').textContent = '新增直播頻道';
+            document.getElementById('btnCancelEditChannel').classList.add('hidden');
+        }
+
+        function renderChannelList() {
+            const container = document.getElementById('channelListContainer');
+            document.getElementById('channelCountBadge').textContent = appState.channels.length;
+
+            if (appState.channels.length === 0) {
+                container.innerHTML = `
+                    <div class="text-center py-10 px-4 text-xs text-morandi-muted border border-dashed border-morandi-border rounded-xl">
+                        尚未設定任何直播頻道<br>請在上方輸入縣市名稱與 YouTube 網址
+                    </div>
+                `;
+                return;
+            }
+
+            container.innerHTML = appState.channels.map(ch => {
+                const hasStream = Boolean(ch.videoId || ch.rawUrl);
+                return `
+                    <div class="bg-morandi-card border ${hasStream ? 'border-morandi-border' : 'border-morandi-amber/50'} rounded-lg p-2.5 flex items-center justify-between gap-2">
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-1.5">
+                                <span class="font-bold text-xs text-morandi-text truncate">${escapeHtml(ch.name)}</span>
+                                ${!hasStream ? '<span class="px-1.5 py-0.2 rounded bg-morandi-amber/20 text-morandi-amber text-[10px]">待貼網址</span>' : (ch.type === 'youtube' ? '<span class="px-1.5 py-0.2 rounded bg-morandi-sage/20 text-morandi-sage text-[10px]">YT API</span>' : '<span class="px-1.5 py-0.2 rounded bg-morandi-slate/20 text-morandi-text text-[10px]">外部</span>')}
+                            </div>
+                            <div class="text-[11px] text-morandi-muted font-mono truncate mt-0.5">
+                                ${hasStream ? (ch.type === 'youtube' ? `ID: ${escapeHtml(ch.videoId)}` : escapeHtml(ch.rawUrl)) : '點擊右側「貼上網址」設定直播來源'}
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-1 shrink-0">
+                            ${hasStream ? `<button onclick="playChannelInSingle('${ch.id}')" class="px-2 py-1 rounded bg-morandi-slate/20 hover:bg-morandi-slate text-morandi-text text-[11px] transition">播放</button>` : ''}
+                            <button onclick="editChannel('${ch.id}')" class="px-2 py-1 rounded ${hasStream ? 'bg-morandi-bg hover:bg-morandi-border text-morandi-muted hover:text-morandi-text' : 'bg-morandi-amber text-morandi-bg font-bold'} text-[11px] transition">${hasStream ? '編輯' : '貼上網址'}</button>
+                            <button onclick="deleteChannel('${ch.id}')" class="px-2 py-1 rounded bg-morandi-bg hover:bg-morandi-rose text-morandi-rose hover:text-white text-[11px] transition">刪除</button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function renderChannelSelects() {
+            const optionsHtml = appState.channels.length === 0
+                ? '<option value="">-- 尚未建立任何頻道 --</option>'
+                : appState.channels.map(ch => `<option value="${ch.id}">${escapeHtml(ch.name)}${(ch.videoId || ch.rawUrl) ? '' : ' (待貼網址)'}</option>`).join('');
+
+            const singleSel = document.getElementById('singleChannelSelect');
+            singleSel.innerHTML = optionsHtml;
+            if (appState.settings.singleChannelId) {
+                singleSel.value = appState.settings.singleChannelId;
+            }
+
+            document.getElementById('schedChannelId').innerHTML = optionsHtml;
+            document.getElementById('ocrDefaultChannelSelect').innerHTML = optionsHtml;
+        }
+
+        function renderChannelFilterBar() {
+            const bar = document.getElementById('channelFilterBar');
+            if (!bar) return;
+            const currentFilter = appState.settings.filterChannelId || 'ALL';
+            const chips = [
+                { id: 'ALL', label: '全部縣市' },
+                ...appState.channels.map(c => ({ id: c.id, label: c.name.replace(/跨年晚會|最HIGH新年城|跨年/g, '') || c.name }))
+            ];
+
+            bar.innerHTML = chips.map(chip => {
+                const active = currentFilter === chip.id;
+                return `<button onclick="setScheduleFilter('${chip.id}')" class="px-2 py-1 rounded-md shrink-0 transition ${active ? 'bg-morandi-amber text-morandi-bg font-bold' : 'bg-morandi-bg text-morandi-muted hover:text-morandi-text border border-morandi-border'}">${escapeHtml(chip.label)}</button>`;
+            }).join('');
+        }
+
+        function setScheduleFilter(channelId) {
+            appState.settings.filterChannelId = channelId;
+            saveToLocalStorage();
+            renderChannelFilterBar();
+            renderScheduleList();
+        }
+
+        function toggleStarredFilter() {
+            appState.settings.onlyStarred = !appState.settings.onlyStarred;
+            saveToLocalStorage();
+            updateStarredFilterUI();
+            renderScheduleList();
+        }
+
+        function updateStarredFilterUI() {
+            const btn = document.getElementById('btnToggleStarredOnly');
+            if (!btn) return;
+            if (appState.settings.onlyStarred) {
+                btn.className = 'flex items-center gap-1 px-2 py-0.5 rounded bg-morandi-amber/20 border border-morandi-amber text-morandi-amber font-bold transition';
+                btn.innerHTML = '<span>⭐</span><span>只顯示已關注藝人 (開啟中)</span>';
+            } else {
+                btn.className = 'flex items-center gap-1 px-2 py-0.5 rounded bg-morandi-bg border border-morandi-border text-morandi-muted hover:text-morandi-amber transition';
+                btn.innerHTML = '<span>☆</span><span>只顯示已關注 (⭐) 藝人</span>';
+            }
+        }
+
+        function toggleScheduleStar(id) {
+            const item = appState.schedules.find(s => s.id === id);
+            if (item) {
+                item.starred = !item.starred;
+                saveToLocalStorage();
+                renderScheduleList();
+                if (item.starred) {
+                    showToast(`⭐ 已將「${item.artist}」加入重點提醒與自動切台！`, 'success');
+                }
+            }
+        }
+
+        /**
+         * 7. 追星時刻表管理與跨夜時間排序、跨台撞期預警
+         */
+        function timeToOvernightMinutes(timeStr) {
+            if (!timeStr || timeStr === '--:--' || !timeStr.includes(':')) return 9999;
+            const [h, m] = timeStr.split(':').map(Number);
+            if (isNaN(h) || isNaN(m)) return 9999;
+            const adjustedHour = h < 6 ? h + 24 : h;
+            return adjustedHour * 60 + m;
+        }
+
+        function detectScheduleConflicts() {
+            // 僅針對「已點亮 ⭐ 關注」且尚未觀看的藝人計算跨台時段衝突
+            const sorted = [...appState.schedules]
+                .filter(s => s.starred && !s.done && s.dateTime && s.dateTime !== '--:--')
+                .sort((a, b) => timeToOvernightMinutes(a.dateTime) - timeToOvernightMinutes(b.dateTime));
+
+            const conflictIds = new Set();
+            const conflictPairs = [];
+
+            for (let i = 0; i < sorted.length; i++) {
+                for (let j = i + 1; j < sorted.length; j++) {
+                    const itemA = sorted[i];
+                    const itemB = sorted[j];
+                    const diffMin = Math.abs(timeToOvernightMinutes(itemB.dateTime) - timeToOvernightMinutes(itemA.dateTime));
+
+                    if (itemA.dateTime === '23:59' && itemB.dateTime === '23:59') continue;
+
+                    if (diffMin < 10 && itemA.channelId !== itemB.channelId) {
+                        conflictIds.add(itemA.id);
+                        conflictIds.add(itemB.id);
+                        conflictPairs.push(`${itemA.dateTime} ${itemA.artist} vs ${itemB.dateTime} ${itemB.artist}`);
+                    }
+                }
+            }
+
+            const alertBox = document.getElementById('conflictAlertBox');
+            if (conflictPairs.length > 0) {
+                alertBox.classList.remove('hidden');
+                document.getElementById('conflictCount').textContent = conflictPairs.length;
+                document.getElementById('conflictDetailText').textContent = conflictPairs.slice(0, 3).join('；') + (conflictPairs.length > 3 ? ` ...等 ${conflictPairs.length} 組` : '');
+            } else {
+                alertBox.classList.add('hidden');
+            }
+
+            return conflictIds;
+        }
+
+        function openAddSingleScheduleModal() {
+            document.getElementById('editScheduleId').value = '';
+            document.getElementById('singleModalTitle').textContent = '新增追星行程';
+            document.getElementById('schedTime').value = '';
+            document.getElementById('schedArtist').value = '';
+            document.getElementById('schedNotifyMin').value = '3';
+            renderChannelSelects();
+            openModal('modalAddSingle');
+        }
+
+        function openEditScheduleModal(id) {
+            const item = appState.schedules.find(s => s.id === id);
+            if (!item) return;
+            renderChannelSelects();
+            document.getElementById('editScheduleId').value = item.id;
+            document.getElementById('singleModalTitle').textContent = `編輯行程：${item.artist}`;
+            document.getElementById('schedTime').value = (item.dateTime && item.dateTime !== '--:--') ? item.dateTime : '';
+            document.getElementById('schedArtist').value = item.artist;
+            document.getElementById('schedChannelId').value = item.channelId;
+            document.getElementById('schedNotifyMin').value = String(item.notifyBeforeMin ?? 3);
+            openModal('modalAddSingle');
+        }
+
+        function saveSingleSchedule() {
+            const editId = document.getElementById('editScheduleId').value;
+            const rawTime = document.getElementById('schedTime').value;
+            const dateTime = rawTime ? rawTime : '--:--';
+            const artist = document.getElementById('schedArtist').value.trim();
+            const channelId = document.getElementById('schedChannelId').value;
+            const notifyBeforeMin = parseInt(document.getElementById('schedNotifyMin').value, 10) || 0;
+
+            if (!artist) {
+                showToast('請輸入藝人名稱', 'error');
+                return;
+            }
+            if (!channelId) {
+                showToast('請先至「直播頻道設定」建立至少一個頻道', 'error');
+                return;
+            }
+
+            if (editId) {
+                const idx = appState.schedules.findIndex(s => s.id === editId);
+                if (idx !== -1) {
+                    appState.schedules[idx] = {
+                        ...appState.schedules[idx],
+                        dateTime,
+                        artist,
+                        channelId,
+                        notifyBeforeMin,
+                        notifiedPre: false,
+                        notifiedStart: false
+                    };
+                }
+                showToast('已更新行程', 'success');
+            } else {
+                appState.schedules.push({
+                    id: 'sch_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
+                    dateTime,
+                    sortOrder: 999,
+                    artist,
+                    channelId,
+                    notifyBeforeMin,
+                    starred: true, // 手動新增的藝人預設直接開啟 ⭐ 關注提醒
+                    done: false,
+                    notifiedPre: false,
+                    notifiedStart: false
+                });
+                showToast(`已加入並關注「${dateTime} ${artist}」`, 'success');
+            }
+
+            closeModal('modalAddSingle');
+            saveToLocalStorage();
+            renderScheduleList();
+        }
+
+        function toggleScheduleDone(id) {
+            const item = appState.schedules.find(s => s.id === id);
+            if (item) {
+                item.done = !item.done;
+                saveToLocalStorage();
+                renderScheduleList();
+            }
+        }
+
+        function deleteSchedule(id) {
+            appState.schedules = appState.schedules.filter(s => s.id !== id);
+            saveToLocalStorage();
+            renderScheduleList();
+            showToast('已刪除該行程', 'info');
+        }
+
+        function renderScheduleList() {
+            const container = document.getElementById('scheduleListContainer');
+            const conflictIds = detectScheduleConflicts();
+            const filterId = appState.settings.filterChannelId || 'ALL';
+            const onlyStarred = Boolean(appState.settings.onlyStarred);
+
+            let filtered = filterId === 'ALL'
+                ? appState.schedules
+                : appState.schedules.filter(s => s.channelId === filterId);
+
+            if (onlyStarred) {
+                filtered = filtered.filter(s => s.starred);
+            }
+
+            const starredCount = appState.schedules.filter(s => s.starred).length;
+            document.getElementById('scheduleCountBadge').textContent = `${starredCount}⭐ / ${filtered.length}`;
+
+            // 排序：有確定時間的依跨夜時間排在前面，待定時間 (--:--) 依海報出場序排在後面
+            const sortedSchedules = [...filtered].sort((a, b) => {
+                const minA = timeToOvernightMinutes(a.dateTime);
+                const minB = timeToOvernightMinutes(b.dateTime);
+                if (minA !== minB) return minA - minB;
+                if (a.channelId !== b.channelId) return a.channelId.localeCompare(b.channelId);
+                return (a.sortOrder || 999) - (b.sortOrder || 999);
+            });
+
+            if (sortedSchedules.length === 0) {
+                container.innerHTML = `
+                    <div class="text-center py-12 px-4 text-xs text-morandi-muted border border-dashed border-morandi-border rounded-xl">
+                        ${onlyStarred ? '目前尚未點亮任何 ⭐ 關注藝人！<br>請先關閉上方「只顯示已關注」，並在想看的藝人左側點擊 ☆ 加入關注。' : '此篩選條件下尚無行程。'}
+                    </div>
+                `;
+                return;
+            }
+
+            const nowMin = getCurrentOvernightMinutes();
+
+            container.innerHTML = sortedSchedules.map(item => {
+                const channel = appState.channels.find(c => c.id === item.channelId);
+                const channelName = channel ? channel.name : '未知頻道';
+                const isConflict = conflictIds.has(item.id);
+                const isPendingTime = !item.dateTime || item.dateTime === '--:--';
+                const itemMin = timeToOvernightMinutes(item.dateTime);
+                const isLiveNow = item.starred && !item.done && !isPendingTime && nowMin >= itemMin && nowMin <= itemMin + 15;
+                const isStarred = Boolean(item.starred);
+
+                return `
+                    <div id="schedCard-${item.id}" class="bg-morandi-card border ${isLiveNow ? 'live-performing border-morandi-amber' : (isStarred ? 'border-morandi-amber/50' : 'border-morandi-border')} rounded-lg p-2.5 transition ${item.done ? 'opacity-45' : ''}">
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="flex items-start gap-2 min-w-0 flex-1">
+                                <button onclick="toggleScheduleStar('${item.id}')" class="mt-0.5 text-base leading-none transition transform hover:scale-110 ${isStarred ? 'text-morandi-amber' : 'text-morandi-muted/40 hover:text-morandi-amber/70'}" title="${isStarred ? '取消關注提醒' : '點亮星號：加入提醒與自動切台'}">
+                                    ${isStarred ? '⭐' : '☆'}
+                                </button>
+                                <input type="checkbox" ${item.done ? 'checked' : ''} onchange="toggleScheduleDone('${item.id}')" class="mt-1 rounded bg-morandi-bg border-morandi-border text-morandi-sage focus:ring-0 cursor-pointer" title="標記已看">
+                                <div class="min-w-0 flex-1">
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        <span class="font-mono font-bold text-xs px-1.5 py-0.5 rounded ${isPendingTime ? 'bg-morandi-bg text-morandi-muted border border-morandi-border' : (isLiveNow ? 'bg-morandi-amber text-morandi-bg' : 'bg-morandi-slate/20 text-morandi-text')}">
+                                            ${isPendingTime ? '待公布' : escapeHtml(item.dateTime)}
+                                        </span>
+                                        <span class="font-bold text-xs ${isStarred ? 'text-morandi-text' : 'text-morandi-muted'} ${item.done ? 'line-through' : ''}">${escapeHtml(item.artist)}</span>
+                                        ${isConflict ? '<span class="px-1.5 py-0.5 rounded bg-morandi-rose/20 border border-morandi-rose text-morandi-rose text-[10px] font-bold">時段衝突</span>' : ''}
+                                        ${isLiveNow ? '<span class="px-1.5 py-0.5 rounded bg-morandi-amber text-morandi-bg text-[10px] font-bold">LIVE</span>' : ''}
+                                    </div>
+                                    <div class="flex items-center gap-2 mt-1 text-[11px] text-morandi-muted">
+                                        <span class="px-1.5 py-0.2 bg-morandi-bg rounded border border-morandi-border text-morandi-text/90 truncate max-w-[140px]">
+                                            📺 ${escapeHtml(channelName)}
+                                        </span>
+                                        ${isPendingTime ? '<span class="text-morandi-amber/80">點「編」可補時間</span>' : (isStarred ? `<span class="text-morandi-sage">🔔 前 ${item.notifyBeforeMin} 分提醒</span>` : '<span class="text-morandi-muted/60">未開啟提醒</span>')}
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="flex items-center gap-1 shrink-0">
+                                ${channel ? `<button onclick="jumpToChannelNow('${channel.id}', '${escapeHtml(item.artist)}')" class="px-2 py-1 rounded bg-morandi-sage/20 hover:bg-morandi-sage text-morandi-sage hover:text-morandi-bg text-[11px] font-medium transition">切台</button>` : ''}
+                                <button onclick="openEditScheduleModal('${item.id}')" class="px-1.5 py-1 rounded bg-morandi-bg hover:bg-morandi-border text-morandi-muted hover:text-morandi-text text-[11px]">編</button>
+                                <button onclick="deleteSchedule('${item.id}')" class="px-1.5 py-1 rounded bg-morandi-bg hover:bg-morandi-rose text-morandi-rose hover:text-white text-[11px]">刪</button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        /**
+         * 8. 多行文字批次解析匯入
+         */
+        function matchChannelByKeyword(keyword) {
+            if (appState.channels.length === 0) return '';
+            if (!keyword) return appState.channels[0].id;
+            const cleanKw = keyword.toLowerCase().trim();
+            const exact = appState.channels.find(c => c.name.toLowerCase() === cleanKw);
+            if (exact) return exact.id;
+            const partial = appState.channels.find(c => c.name.toLowerCase().includes(cleanKw) || cleanKw.includes(c.name.toLowerCase()));
+            return partial ? partial.id : appState.channels[0].id;
+        }
+
+        function previewBatchText() {
+            const raw = document.getElementById('batchRawInput').value;
+            const lines = raw.split('\n').map(l => l.trim()).filter(Boolean);
+            parsedBatchBuffer = [];
+
+            const lineRegex = /^(\d{1,2}[:：]\d{2})\s+([^\s]+)(?:\s+(.+))?$/;
+
+            lines.forEach(line => {
+                const match = line.match(lineRegex);
+                if (match) {
+                    const normalizedTime = match[1].replace('：', ':').padStart(5, '0');
+                    const artist = match[2].trim();
+                    const channelHint = match[3] ? match[3].trim() : '';
+                    const matchedChannelId = matchChannelByKeyword(channelHint);
+                    parsedBatchBuffer.push({
+                        dateTime: normalizedTime,
+                        artist,
+                        channelId: matchedChannelId,
+                        notifyBeforeMin: 3
+                    });
+                }
+            });
+
+            const previewContainer = document.getElementById('batchPreviewList');
+            const countSpan = document.getElementById('batchPreviewCount');
+            const confirmBtn = document.getElementById('btnConfirmBatch');
+
+            if (parsedBatchBuffer.length === 0) {
+                previewContainer.classList.add('hidden');
+                countSpan.textContent = '未能解析出有效格式，請確認格式為「HH:mm 藝人 頻道」';
+                countSpan.className = 'text-xs text-morandi-rose';
+                confirmBtn.disabled = true;
+                return;
+            }
+
+            countSpan.textContent = `成功解析 ${parsedBatchBuffer.length} 筆行程`;
+            countSpan.className = 'text-xs text-morandi-sage';
+            confirmBtn.disabled = false;
+            previewContainer.classList.remove('hidden');
+
+            previewContainer.innerHTML = parsedBatchBuffer.map(item => {
+                const ch = appState.channels.find(c => c.id === item.channelId);
+                return `
+                    <div class="flex items-center justify-between text-xs bg-morandi-card px-2.5 py-1.5 rounded border border-morandi-border">
+                        <div>
+                            <span class="font-mono font-bold text-morandi-amber mr-2">${escapeHtml(item.dateTime)}</span>
+                            <span class="font-bold text-morandi-text">${escapeHtml(item.artist)}</span>
+                        </div>
+                        <span class="text-[11px] text-morandi-muted">📺 ${ch ? escapeHtml(ch.name) : '未指定頻道'}</span>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function confirmBatchImport() {
+            if (parsedBatchBuffer.length === 0) return;
+
+            parsedBatchBuffer.forEach(item => {
+                appState.schedules.push({
+                    id: 'sch_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
+                    dateTime: item.dateTime,
+                    sortOrder: 999,
+                    artist: item.artist,
+                    channelId: item.channelId,
+                    notifyBeforeMin: item.notifyBeforeMin,
+                    starred: true, // 批次匯入的個人行程預設開啟 ⭐ 關注
+                    done: false,
+                    notifiedPre: false,
+                    notifiedStart: false
+                });
+            });
+
+            saveToLocalStorage();
+            renderScheduleList();
+            closeModal('modalBatchText');
+            document.getElementById('batchRawInput').value = '';
+            document.getElementById('batchPreviewList').classList.add('hidden');
+            document.getElementById('btnConfirmBatch').disabled = true;
+            showToast(`已批次匯入並關注 ${parsedBatchBuffer.length} 筆追星行程`, 'success');
+            parsedBatchBuffer = [];
+        }
+
+        /**
+         * 9. 圖片匯入與 Tesseract.js OCR 草稿區
+         */
+        function setupDragAndDropOcr() {
+            const dropZone = document.getElementById('ocrDropZone');
+            ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(evtName => {
+                dropZone.addEventListener(evtName, e => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                });
+            });
+            dropZone.addEventListener('dragover', () => dropZone.classList.add('border-morandi-amber', 'bg-morandi-amber/10'));
+            dropZone.addEventListener('dragleave', () => dropZone.classList.remove('border-morandi-amber', 'bg-morandi-amber/10'));
+            dropZone.addEventListener('drop', e => {
+                dropZone.classList.remove('border-morandi-amber', 'bg-morandi-amber/10');
+                if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+                    processOcrImageFile(e.dataTransfer.files[0]);
+                }
+            });
+        }
+
+        function handleOcrFileSelect(event) {
+            if (event.target.files && event.target.files[0]) {
+                processOcrImageFile(event.target.files[0]);
+            }
+        }
+
+        async function processOcrImageFile(file) {
+            if (!file.type.startsWith('image/')) {
+                showToast('請上傳圖片檔案 (JPG / PNG / WebP)', 'error');
+                return;
+            }
+
+            const imgEl = document.getElementById('ocrPreviewImg');
+            const emptyText = document.getElementById('ocrImgEmptyText');
+            const statusBox = document.getElementById('ocrStatusBox');
+            document.getElementById('ocrImageName').textContent = file.name;
+
+            const objectUrl = URL.createObjectURL(file);
+            imgEl.src = objectUrl;
+            imgEl.classList.remove('hidden');
+            emptyText.classList.add('hidden');
+
+            statusBox.classList.remove('hidden');
+            statusBox.className = 'px-3 py-2 rounded-lg text-xs border bg-morandi-slate/20 border-morandi-slate text-morandi-text';
+            statusBox.textContent = '⏳ 正在啟動瀏覽器端 OCR 繁體中文辨識引擎（首次載入語言包約需數秒）...';
+
+            try {
+                if (typeof Tesseract === 'undefined') {
+                    throw new Error('Tesseract OCR 函式庫未載入（可能是離線環境或網路阻擋），請直接於右側草稿區對照圖片手動輸入！');
+                }
+
+                const worker = await Tesseract.createWorker('chi_tra', 1, {
+                    logger: m => {
+                        if (m.status === 'recognizing text') {
+                            const pct = Math.round((m.progress || 0) * 100);
+                            statusBox.textContent = `🔍 正在辨識節目表文字... ${pct}%`;
+                        }
+                    }
+                });
+
+                const { data: { text } } = await worker.recognize(file);
+                await worker.terminate();
+
+                const extracted = parseOcrRawTextToDrafts(text);
+                if (extracted.length > 0) {
+                    ocrDraftItems = extracted;
+                    statusBox.className = 'px-3 py-2 rounded-lg text-xs border bg-morandi-sage/20 border-morandi-sage text-morandi-sage';
+                    statusBox.textContent = `✓ 辨識完成！共擷取 ${extracted.length} 筆候選項目，請對照左側圖片核對時間與藝人名稱。`;
+                } else {
+                    statusBox.className = 'px-3 py-2 rounded-lg text-xs border bg-morandi-amber/20 border-morandi-amber text-morandi-amber';
+                    statusBox.textContent = '⚠ 圖片文字排版較複雜，未能自動抓出「時間 + 藝人」配對。已保留圖片預覽，請直接在右側草稿區對照輸入！';
+                    if (ocrDraftItems.length === 0) addEmptyOcrDraftRow();
+                }
+                renderOcrDraftList();
+            } catch (err) {
+                console.error('OCR 辨識失敗:', err);
+                statusBox.className = 'px-3 py-2 rounded-lg text-xs border bg-morandi-rose/20 border-morandi-rose text-morandi-rose';
+                statusBox.textContent = `✕ OCR 辨識失敗：${err.message || '無法連線載入語言包'}。您仍可對照左側圖片在右側草稿區手動新增！`;
+                if (ocrDraftItems.length === 0) addEmptyOcrDraftRow();
+                renderOcrDraftList();
+            }
+        }
+
+        function parseOcrRawTextToDrafts(rawText) {
+            const lines = rawText.split('\n').map(l => l.trim()).filter(Boolean);
+            const results = [];
+            const defaultChId = document.getElementById('ocrDefaultChannelSelect').value || (appState.channels[0] ? appState.channels[0].id : '');
+
+            lines.forEach(line => {
+                const match = line.match(/(\d{1,2}[:：]\d{2})\s*(.+)/);
+                if (match) {
+                    const timeStr = match[1].replace('：', ':').padStart(5, '0');
+                    const artistStr = match[2].replace(/[|｜[\]【】]/g, '').trim();
+                    if (artistStr.length >= 1) {
+                        results.push({
+                            id: 'draft_' + Math.random().toString(36).substr(2, 6),
+                            dateTime: timeStr,
+                            artist: artistStr,
+                            channelId: defaultChId
+                        });
+                    }
+                }
+            });
+            return results;
+        }
+
+        function addEmptyOcrDraftRow() {
+            const defaultChId = document.getElementById('ocrDefaultChannelSelect').value || (appState.channels[0] ? appState.channels[0].id : '');
+            ocrDraftItems.push({
+                id: 'draft_' + Math.random().toString(36).substr(2, 6),
+                dateTime: '22:00',
+                artist: '',
+                channelId: defaultChId
+            });
+            renderOcrDraftList();
+        }
+
+        function updateOcrDraftField(idx, field, value) {
+            if (ocrDraftItems[idx]) {
+                ocrDraftItems[idx][field] = value;
+            }
+        }
+
+        function removeOcrDraftRow(idx) {
+            ocrDraftItems.splice(idx, 1);
+            renderOcrDraftList();
+        }
+
+        function renderOcrDraftList() {
+            const container = document.getElementById('ocrDraftList');
+            if (ocrDraftItems.length === 0) {
+                container.innerHTML = `<div class="text-xs text-morandi-muted/60 text-center py-8">草稿區目前為空，請上傳圖片或點擊上方「+ 手動補一列」</div>`;
+                return;
+            }
+
+            const channelOptions = appState.channels.map(ch => `<option value="${ch.id}">${escapeHtml(ch.name)}</option>`).join('');
+
+            container.innerHTML = ocrDraftItems.map((item, idx) => `
+                <div class="flex items-center gap-1.5 bg-morandi-card p-1.5 rounded border border-morandi-border">
+                    <input type="text" value="${escapeHtml(item.dateTime)}" onchange="updateOcrDraftField(${idx}, 'dateTime', this.value)" placeholder="23:30" class="w-14 bg-morandi-bg border border-morandi-border rounded px-1.5 py-1 text-xs font-mono text-morandi-amber">
+                    <input type="text" value="${escapeHtml(item.artist)}" onchange="updateOcrDraftField(${idx}, 'artist', this.value)" placeholder="藝人名稱" class="flex-1 min-w-0 bg-morandi-bg border border-morandi-border rounded px-2 py-1 text-xs text-morandi-text">
+                    <select onchange="updateOcrDraftField(${idx}, 'channelId', this.value)" class="w-24 bg-morandi-bg border border-morandi-border rounded px-1 py-1 text-[11px] text-morandi-text">
+                        ${channelOptions.replace(`value="${item.channelId}"`, `value="${item.channelId}" selected`)}
+                    </select>
+                    <button onclick="removeOcrDraftRow(${idx})" class="text-morandi-rose hover:text-white px-1 text-xs">✕</button>
+                </div>
+            `).join('');
+        }
+
+        function commitOcrDraftsToSchedule() {
+            const validItems = ocrDraftItems.filter(item => item.artist.trim());
+            if (validItems.length === 0) {
+                showToast('草稿區沒有有效的藝人名稱', 'error');
+                return;
+            }
+
+            validItems.forEach(item => {
+                appState.schedules.push({
+                    id: 'sch_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
+                    dateTime: item.dateTime || '--:--',
+                    sortOrder: 999,
+                    artist: item.artist.trim(),
+                    channelId: item.channelId || appState.channels[0].id,
+                    notifyBeforeMin: 3,
+                    starred: true, // OCR 匯入的行程預設開啟 ⭐ 關注
+                    done: false,
+                    notifiedPre: false,
+                    notifiedStart: false
+                });
+            });
+
+            saveToLocalStorage();
+            renderScheduleList();
+            ocrDraftItems = [];
+            closeModal('modalOcrImport');
+            showToast(`已將 ${validItems.length} 筆核對後的行程加入並開啟 ⭐ 關注！`, 'success');
+        }
+
+        /**
+         * 10. JSON 匯出 / 匯入備份
+         */
+        function exportJsonBackup() {
+            const dataStr = JSON.stringify(appState, null, 2);
+            const blob = new Blob([dataStr], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `2027_跨年追星雷達備份_${new Date().toISOString().slice(0, 10)}.json`;
+            a.click();
+            URL.revokeObjectURL(url);
+            showToast('已匯出 JSON 備份檔案', 'success');
+        }
+
+        function importJsonBackup(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = e => {
+                try {
+                    const parsed = JSON.parse(e.target.result);
+                    if (Array.isArray(parsed.channels) && Array.isArray(parsed.schedules)) {
+                        appState.channels = parsed.channels;
+                        appState.schedules = parsed.schedules;
+                        if (parsed.settings) appState.settings = { ...appState.settings, ...parsed.settings };
+                        saveToLocalStorage();
+                        renderAllUI();
+                        renderMainStagePlayers();
+                        showToast('成功還原備份資料！', 'success');
+                    } else {
+                        throw new Error('格式不符');
+                    }
+                } catch (err) {
+                    showToast('JSON 備份檔格式錯誤，無法匯入', 'error');
+                }
+            };
+            reader.readAsText(file);
+            event.target.value = '';
+        }
+
+        /**
+         * 11. 播放器渲染核心 (單一劇院 + 四分割雷達 Hover 聽音 + 彈出視窗防黑屏)
+         */
+        function openPopupStreamWindow(channel) {
+            if (!channel) return;
+            const targetUrl = channel.type === 'youtube' && channel.videoId
+                ? `https://www.youtube.com/watch?v=${encodeURIComponent(channel.videoId)}`
+                : (channel.rawUrl || `https://www.youtube.com/results?search_query=${encodeURIComponent(channel.name + ' 2027 跨年直播')}`);
+
+            const w = 640;
+            const h = 380;
+            const left = Math.max(20, (window.screen.width - w) / 2);
+            const top = Math.max(20, (window.screen.height - h) / 2);
+            window.open(
+                targetUrl,
+                `popup_${channel.id}`,
+                `width=${w},height=${h},left=${left},top=${top},menubar=no,toolbar=no,location=no,status=no`
+            );
+            showToast(`已開啟「${channel.name}」獨立小視窗`, 'info');
+        }
+
+        function popupCurrentSingleChannel() {
+            const ch = appState.channels.find(c => c.id === appState.settings.singleChannelId);
+            if (!ch) {
+                showToast('請先選擇一個頻道', 'error');
+                return;
+            }
+            openPopupStreamWindow(ch);
+        }
+
+        function popupQuadChannel(slotIdx) {
+            const chId = appState.settings.quadChannelIds[slotIdx];
+            const ch = appState.channels.find(c => c.id === chId);
+            if (!ch) return;
+            openPopupStreamWindow(ch);
+        }
+
+        function switchViewMode(mode) {
+            appState.settings.viewMode = mode;
+            saveToLocalStorage();
+            updateViewModeUI();
+            renderMainStagePlayers();
+        }
+
+        function updateViewModeUI() {
+            const isSingle = appState.settings.viewMode === 'single';
+            const btnSingle = document.getElementById('btnModeSingle');
+            const btnQuad = document.getElementById('btnModeQuad');
+            const singleContainer = document.getElementById('singleViewContainer');
+            const quadContainer = document.getElementById('quadViewContainer');
+
+            if (isSingle) {
+                btnSingle.className = 'px-2.5 py-1 rounded-md text-xs font-medium transition bg-morandi-slate text-white shadow-sm';
+                btnQuad.className = 'px-2.5 py-1 rounded-md text-xs font-medium transition text-morandi-muted hover:text-morandi-text';
+                singleContainer.classList.remove('hidden');
+                quadContainer.classList.add('hidden');
+            } else {
+                btnQuad.className = 'px-2.5 py-1 rounded-md text-xs font-medium transition bg-morandi-slate text-white shadow-sm';
+                btnSingle.className = 'px-2.5 py-1 rounded-md text-xs font-medium transition text-morandi-muted hover:text-morandi-text';
+                quadContainer.classList.remove('hidden');
+                singleContainer.classList.add('hidden');
+            }
+        }
+
+        function renderMainStagePlayers() {
+            destroyAllPlayers();
+            if (appState.settings.viewMode === 'single') {
+                renderSinglePlayer();
+            } else {
+                renderQuadGrid();
+            }
+        }
+
+        function destroyAllPlayers() {
+            if (singlePlayerInstance && typeof singlePlayerInstance.destroy === 'function') {
+                try { singlePlayerInstance.destroy(); } catch (e) {}
+            }
+            singlePlayerInstance = null;
+
+            quadPlayerInstances.forEach((p, idx) => {
+                if (p && typeof p.destroy === 'function') {
+                    try { p.destroy(); } catch (e) {}
+                }
+                quadPlayerInstances[idx] = null;
+            });
+        }
+
+        function changeSingleChannel(channelId) {
+            appState.settings.singleChannelId = channelId;
+            saveToLocalStorage();
+            renderSinglePlayer();
+        }
+
+        function playChannelInSingle(channelId) {
+            appState.settings.viewMode = 'single';
+            appState.settings.singleChannelId = channelId;
+            saveToLocalStorage();
+            updateViewModeUI();
+            renderChannelSelects();
+            renderMainStagePlayers();
+        }
+
+        function renderSinglePlayer() {
+            const wrapper = document.getElementById('singlePlayerWrapper');
+            const placeholder = document.getElementById('singleEmptyPlaceholder');
+            wrapper.innerHTML = '';
+
+            const channel = appState.channels.find(c => c.id === appState.settings.singleChannelId);
+            if (!channel || (!channel.videoId && !channel.rawUrl)) {
+                placeholder.classList.remove('hidden');
+                if (channel) {
+                    placeholder.innerHTML = `
+                        <div class="w-16 h-16 rounded-2xl bg-morandi-panel border border-morandi-amber/50 flex items-center justify-center text-2xl mb-3">📺</div>
+                        <p class="text-sm sm:text-base font-bold text-morandi-text mb-1">「${escapeHtml(channel.name)}」尚未貼上直播網址</p>
+                        <p class="text-xs text-morandi-muted max-w-md mb-4">請點擊下方按鈕設定此縣市的 YouTube 直播網址，或直接搜尋官方直播。</p>
+                        <div class="flex gap-2 pointer-events-auto">
+                            <button onclick="editChannel('${channel.id}')" class="px-4 py-2 rounded-lg bg-morandi-amber text-morandi-bg font-bold text-xs">貼上 YouTube 網址</button>
+                            <button onclick="openPopupStreamWindow(${JSON.stringify(channel).replace(/"/g, '&quot;')})" class="px-4 py-2 rounded-lg bg-morandi-card border border-morandi-border text-morandi-text text-xs">🪟 搜尋原生直播</button>
+                        </div>
+                    `;
+                }
+                return;
+            }
+            placeholder.classList.add('hidden');
+
+            if (channel.type === 'youtube') {
+                const playerDiv = document.createElement('div');
+                playerDiv.id = 'yt-single-player-target';
+                wrapper.appendChild(playerDiv);
+
+                if (!ytApiReady) return;
+
+                const playerVars = {
+                    autoplay: 1,
+                    mute: 1,
+                    playsinline: 1,
+                    rel: 0,
+                    enablejsapi: 1
+                };
+                if (window.location.origin && window.location.origin.startsWith('http')) {
+                    playerVars.origin = window.location.origin;
+                }
+
+                singlePlayerInstance = new YT.Player('yt-single-player-target', {
+                    videoId: channel.videoId,
+                    playerVars,
+                    events: {
+                        onReady: event => {
+                            try {
+                                event.target.setPlaybackQuality('hd1080');
+                                event.target.playVideo();
+                            } catch (e) {}
+                        },
+                        onError: event => {
+                            renderPlayerErrorFallback(wrapper, channel, event.data);
+                        }
+                    }
+                });
+            } else {
+                wrapper.innerHTML = `
+                    <div class="w-full h-full flex flex-col">
+                        <div class="bg-morandi-amber/20 border-b border-morandi-amber/40 px-3 py-1 text-[11px] text-morandi-amber text-center">
+                            ⚠ 外部嵌入來源（非 YouTube），瀏覽器安全限制無法透過按鈕自動控制靜音
+                        </div>
+                        <iframe src="${escapeHtml(channel.rawUrl)}" class="w-full flex-1 border-0" allow="autoplay; fullscreen; encrypted-media" allowfullscreen></iframe>
+                    </div>
+                `;
+            }
+        }
+
+        function unmuteSinglePlayer() {
+            if (singlePlayerInstance && typeof singlePlayerInstance.unMute === 'function') {
+                try {
+                    singlePlayerInstance.unMute();
+                    singlePlayerInstance.setVolume(100);
+                    singlePlayerInstance.playVideo();
+                    showToast('已解除主畫面靜音', 'success');
+                } catch (e) {
+                    showToast('請先點擊播放器畫面或右上角「測試提示音」解鎖聲音權限', 'info');
+                }
+            }
+        }
+
+        function renderPlayerErrorFallback(container, channel, errorCode) {
+            const ytWatchUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(channel.videoId)}`;
+            const isEmbedBlocked = errorCode === 101 || errorCode === 150 || errorCode === 153;
+            container.innerHTML = `
+                <div class="w-full h-full bg-morandi-panel flex flex-col items-center justify-center p-4 text-center">
+                    <div class="text-2xl mb-2">🚫</div>
+                    <p class="text-xs sm:text-sm font-bold text-morandi-rose mb-1">
+                        ${isEmbedBlocked ? '此頻道官方已關閉外部嵌入權限 (錯誤碼 ' + errorCode + ')' : '串流載入異常或黑屏 (錯誤碼 ' + errorCode + ')'}
+                    </p>
+                    <p class="text-[11px] text-morandi-muted mb-3 max-w-xs">
+                        部分電視台跨年直播限制僅能在 YouTube 站內觀看，請改用「彈出獨立小視窗」排在桌面上監控！
+                    </p>
+                    <div class="flex flex-wrap justify-center gap-2">
+                        <button onclick="openPopupStreamWindow(${JSON.stringify(channel).replace(/"/g, '&quot;')})" class="px-3 py-1.5 rounded-lg bg-morandi-amber text-morandi-bg text-xs font-bold shadow transition">
+                            🪟 彈出獨立小視窗觀看
+                        </button>
+                        <a href="${ytWatchUrl}" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 rounded-lg bg-morandi-rose hover:bg-morandi-rose/80 text-white text-xs font-bold shadow transition">
+                            ↗ 新分頁開啟 YouTube
+                        </a>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderQuadGrid() {
+            const grid = document.getElementById('quadViewContainer');
+            grid.innerHTML = '';
+
+            for (let i = 0; i < 4; i++) {
+                const selectedChId = appState.settings.quadChannelIds[i] || '';
+                const channel = appState.channels.find(c => c.id === selectedChId);
+
+                const cell = document.createElement('div');
+                cell.id = `quadCell-${i}`;
+                cell.className = 'relative bg-morandi-panel border-2 border-morandi-border rounded-lg overflow-hidden flex flex-col transition-all duration-200 group';
+
+                cell.addEventListener('mouseenter', () => handleQuadHoverEnter(i));
+                cell.addEventListener('mouseleave', () => handleQuadHoverLeave(i));
+
+                const optionsHtml = `<option value="">-- 選擇視窗 ${i + 1} 頻道 --</option>` +
+                    appState.channels.map(ch => `<option value="${ch.id}" ${ch.id === selectedChId ? 'selected' : ''}>${escapeHtml(ch.name)}</option>`).join('');
+
+                cell.innerHTML = `
+                    <div class="bg-morandi-bg/90 border-b border-morandi-border px-2 py-1 flex items-center justify-between gap-1.5 z-10 shrink-0">
+                        <div class="flex items-center gap-1.5 min-w-0 flex-1">
+                            <span id="quadAudioBadge-${i}" class="text-[11px] px-1.5 py-0.2 rounded bg-morandi-card text-morandi-muted shrink-0">🔇 靜音</span>
+                            <select onchange="changeQuadSlotChannel(${i}, this.value)" class="bg-morandi-card border border-morandi-border text-morandi-text text-[11px] rounded px-1.5 py-0.5 truncate max-w-[140px]">
+                                ${optionsHtml}
+                            </select>
+                        </div>
+                        <div class="flex items-center gap-1 shrink-0">
+                            ${channel ? `<button onclick="popupQuadChannel(${i})" class="text-[10px] px-1.5 py-0.5 rounded bg-morandi-card hover:bg-morandi-amber hover:text-morandi-bg text-morandi-amber border border-morandi-border transition" title="彈出獨立小視窗">🪟</button>` : ''}
+                            ${channel ? `<button onclick="playChannelInSingle('${channel.id}')" class="text-[10px] px-1.5 py-0.5 rounded bg-morandi-slate/20 hover:bg-morandi-slate text-morandi-text transition" title="放大至單一劇院">放大</button>` : ''}
+                        </div>
+                    </div>
+                    <div id="quadPlayerTarget-${i}" class="flex-1 relative yt-player-container bg-black flex items-center justify-center">
+                        ${!channel || (!channel.videoId && !channel.rawUrl) ? `<span class="text-xs text-morandi-muted/60 px-3 text-center">${channel ? `「${escapeHtml(channel.name)}」尚未貼上直播網址` : '請選擇頻道（滑鼠移入自動開啟聲音）'}</span>` : ''}
+                    </div>
+                `;
+
+                grid.appendChild(cell);
+
+                if (channel && (channel.videoId || channel.rawUrl)) {
+                    const targetEl = document.getElementById(`quadPlayerTarget-${i}`);
+                    if (channel.type === 'youtube' && ytApiReady) {
+                        const innerDiv = document.createElement('div');
+                        innerDiv.id = `yt-quad-player-${i}`;
+                        targetEl.innerHTML = '';
+                        targetEl.appendChild(innerDiv);
+
+                        const qVars = {
+                            autoplay: 1,
+                            mute: 1,
+                            playsinline: 1,
+                            rel: 0,
+                            enablejsapi: 1
+                        };
+                        if (window.location.origin && window.location.origin.startsWith('http')) {
+                            qVars.origin = window.location.origin;
+                        }
+
+                        quadPlayerInstances[i] = new YT.Player(`yt-quad-player-${i}`, {
+                            videoId: channel.videoId,
+                            playerVars: qVars,
+                            events: {
+                                onReady: event => {
+                                    try {
+                                        event.target.mute();
+                                        event.target.setPlaybackQuality('hd1080');
+                                        event.target.playVideo();
+                                    } catch (e) {}
+                                },
+                                onError: event => {
+                                    renderPlayerErrorFallback(targetEl, channel, event.data);
+                                }
+                            }
+                        });
+                    } else if (channel.type === 'external') {
+                        targetEl.innerHTML = `<iframe src="${escapeHtml(channel.rawUrl)}" class="w-full h-full border-0" allow="autoplay; fullscreen" allowfullscreen></iframe>`;
+                    }
+                }
+            }
+        }
+
+        function changeQuadSlotChannel(slotIdx, channelId) {
+            appState.settings.quadChannelIds[slotIdx] = channelId;
+            saveToLocalStorage();
+            renderMainStagePlayers();
+        }
+
+        function handleQuadHoverEnter(slotIdx) {
+            const cell = document.getElementById(`quadCell-${slotIdx}`);
+            const badge = document.getElementById(`quadAudioBadge-${slotIdx}`);
+            if (cell) {
+                cell.classList.remove('border-morandi-border');
+                cell.classList.add('border-morandi-amber', 'shadow-lg');
+            }
+            if (badge) {
+                badge.className = 'text-[11px] px-1.5 py-0.2 rounded bg-morandi-amber text-morandi-bg font-bold shrink-0';
+                badge.textContent = '🔊 聽音中';
+            }
+
+            const player = quadPlayerInstances[slotIdx];
+            if (player && typeof player.unMute === 'function') {
+                try {
+                    player.unMute();
+                    player.setVolume(100);
+                } catch (e) {}
+            }
+        }
+
+        function handleQuadHoverLeave(slotIdx) {
+            const cell = document.getElementById(`quadCell-${slotIdx}`);
+            const badge = document.getElementById(`quadAudioBadge-${slotIdx}`);
+            if (cell) {
+                cell.classList.remove('border-morandi-amber', 'shadow-lg');
+                cell.classList.add('border-morandi-border');
+            }
+            if (badge) {
+                badge.className = 'text-[11px] px-1.5 py-0.2 rounded bg-morandi-card text-morandi-muted shrink-0';
+                badge.textContent = '🔇 靜音';
+            }
+
+            const player = quadPlayerInstances[slotIdx];
+            if (player && typeof player.mute === 'function') {
+                try {
+                    player.mute();
+                } catch (e) {}
+            }
+        }
+
+        /**
+         * 12. 終極懶人定時引擎：Web Audio 叮咚音效 + 桌面通知 + 自動切台
+         */
+        function unlockAudioAndNotifications() {
+            try {
+                const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                if (!audioCtx) {
+                    audioCtx = new AudioContextClass();
+                }
+                if (audioCtx.state === 'suspended') {
+                    audioCtx.resume();
+                }
+                playDingDongSound();
+                document.getElementById('audioStatusText').textContent = '音效已啟用 ✓';
+                document.getElementById('btnUnlockAudio').classList.add('border-morandi-sage', 'text-morandi-sage');
+            } catch (e) {
+                console.error('Web Audio 解鎖失敗:', e);
+            }
+
+            if ('Notification' in window) {
+                if (Notification.permission === 'default') {
+                    Notification.requestPermission().then(perm => {
+                        if (perm === 'granted') {
+                            showToast('已解鎖音效與桌面通知權限！', 'success');
+                        } else {
+                            showToast('已啟用提示音效（桌面通知權限未開啟）', 'info');
+                        }
+                    });
+                } else if (Notification.permission === 'granted') {
+                    showToast('提示音效與桌面通知皆已就緒！', 'success');
+                } else {
+                    showToast('已播放測試提示音（瀏覽器已封鎖桌面通知，可至網址列左側重設）', 'info');
+                }
+            } else {
+                showToast('已播放測試提示音！', 'success');
+            }
+        }
+
+        function playDingDongSound() {
+            try {
+                const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                if (!audioCtx) audioCtx = new AudioContextClass();
+                if (audioCtx.state === 'suspended') audioCtx.resume();
+
+                const now = audioCtx.currentTime;
+
+                const osc1 = audioCtx.createOscillator();
+                const gain1 = audioCtx.createGain();
+                osc1.type = 'sine';
+                osc1.frequency.setValueAtTime(659.25, now);
+                gain1.gain.setValueAtTime(0.3, now);
+                gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+                osc1.connect(gain1);
+                gain1.connect(audioCtx.destination);
+                osc1.start(now);
+                osc1.stop(now + 0.45);
+
+                const osc2 = audioCtx.createOscillator();
+                const gain2 = audioCtx.createGain();
+                osc2.type = 'sine';
+                osc2.frequency.setValueAtTime(523.25, now + 0.25);
+                gain2.gain.setValueAtTime(0.35, now + 0.25);
+                gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+                osc2.connect(gain2);
+                gain2.connect(audioCtx.destination);
+                osc2.start(now + 0.25);
+                osc2.stop(now + 0.9);
+            } catch (e) {
+                console.warn('無法自動播放提示音，請先點擊右上角「測試提示音」按鈕:', e);
+            }
+        }
+
+        function triggerDesktopNotification(title, body, channelId) {
+            if ('Notification' in window && Notification.permission === 'granted') {
+                try {
+                    const notif = new Notification(title, {
+                        body,
+                        tag: 'nye-radar-' + channelId
+                    });
+                    notif.onclick = () => {
+                        window.focus();
+                        if (channelId) playChannelInSingle(channelId);
+                        notif.close();
+                    };
+                } catch (e) {}
+            }
+        }
+
+        function getCurrentOvernightMinutes() {
+            const now = new Date();
+            const h = now.getHours();
+            const m = now.getMinutes();
+            const adjustedH = h < 6 ? h + 24 : h;
+            return adjustedH * 60 + m;
+        }
+
+        function startMasterClockLoop() {
+            setInterval(() => {
+                const now = new Date();
+                const hh = String(now.getHours()).padStart(2, '0');
+                const mm = String(now.getMinutes()).padStart(2, '0');
+                const ss = String(now.getSeconds()).padStart(2, '0');
+                document.getElementById('liveClock').textContent = `${hh}:${mm}:${ss}`;
+
+                checkScheduledEvents(now);
+            }, 1000);
+        }
+
+        function checkScheduledEvents(nowDate) {
+            const currentTotalMin = getCurrentOvernightMinutes();
+            const currentSec = nowDate.getSeconds();
+            let stateChanged = false;
+
+            appState.schedules.forEach(item => {
+                // 關鍵過濾：只有點亮 ⭐ (starred: true) 的藝人，才會觸發音效、通知、自動切台與畫面橫幅！
+                if (!item.starred || item.done || !item.dateTime || item.dateTime === '--:--') return;
+
+                const targetMin = timeToOvernightMinutes(item.dateTime);
+                const diffMin = targetMin - currentTotalMin;
+                const channel = appState.channels.find(c => c.id === item.channelId);
+                const channelName = channel ? channel.name : '指定頻道';
+
+                if (item.notifyBeforeMin > 0 && diffMin === item.notifyBeforeMin && !item.notifiedPre) {
+                    item.notifiedPre = true;
+                    stateChanged = true;
+                    playDingDongSound();
+                    showLiveBanner(`🔔 還有 ${item.notifyBeforeMin} 分鐘！「${item.artist}」即將於【${channelName}】登台`);
+                    triggerDesktopNotification(
+                        `⏰ 追星倒數 ${item.notifyBeforeMin} 分鐘`,
+                        `${item.dateTime} ${item.artist} 即將在「${channelName}」演出！點擊立即切台。`,
+                        item.channelId
+                    );
+                }
+
+                if (diffMin === 0 && currentSec <= 3 && !item.notifiedStart) {
+                    item.notifiedStart = true;
+                    stateChanged = true;
+                    playDingDongSound();
+
+                    if (appState.settings.autoSwitch && channel) {
+                        jumpToChannelNow(channel.id, item.artist, true);
+                        showLiveBanner(`⚡ 已自動為您切台至【${channelName}】觀看「${item.artist}」！`);
+                        triggerDesktopNotification(
+                            `🎤 ${item.artist} 正在登台！`,
+                            `雷達已自動為您切換至「${channelName}」並開啟聲音。`,
+                            item.channelId
+                        );
+                    } else {
+                        showLiveBanner(`🎤 時間到！「${item.artist}」已在【${channelName}】登台`);
+                    }
+                    renderScheduleList();
+                }
+            });
+
+            if (stateChanged) {
+                saveToLocalStorage();
+            }
+        }
+
+        function jumpToChannelNow(channelId, artistName = '', autoUnmute = true) {
+            const channel = appState.channels.find(c => c.id === channelId);
+            if (!channel) return;
+
+            appState.settings.viewMode = 'single';
+            appState.settings.singleChannelId = channelId;
+            saveToLocalStorage();
+            updateViewModeUI();
+            renderChannelSelects();
+            renderMainStagePlayers();
+
+            const artistBadge = document.getElementById('singleNowPlayingArtist');
+            if (artistName) {
+                artistBadge.textContent = `🎤 鎖定演出：${artistName}`;
+            }
+
+            if (autoUnmute) {
+                setTimeout(() => {
+                    unmuteSinglePlayer();
+                }, 1200);
+            }
+        }
+
+        /**
+         * 13. UI 輔助與介面控制
+         */
+        function renderAllUI() {
+            updateAutoSwitchUI();
+            updateViewModeUI();
+            updateStarredFilterUI();
+            renderChannelList();
+            renderChannelSelects();
+            renderChannelFilterBar();
+            renderScheduleList();
+        }
+
+        function toggleAutoSwitch() {
+            appState.settings.autoSwitch = !appState.settings.autoSwitch;
+            saveToLocalStorage();
+            updateAutoSwitchUI();
+            showToast(`自動切台已${appState.settings.autoSwitch ? '開啟 (ON)' : '關閉 (OFF)'}`, 'info');
+        }
+
+        function updateAutoSwitchUI() {
+            const btn = document.getElementById('btnAutoSwitch');
+            const dot = document.getElementById('autoSwitchDot');
+            const label = document.getElementById('autoSwitchLabel');
+            if (appState.settings.autoSwitch) {
+                btn.className = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition bg-morandi-sage/20 border-morandi-sage text-morandi-sage';
+                dot.className = 'w-2 h-2 rounded-full bg-morandi-sage';
+                label.textContent = 'ON';
+            } else {
+                btn.className = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition bg-morandi-card border-morandi-border text-morandi-muted';
+                dot.className = 'w-2 h-2 rounded-full bg-morandi-muted';
+                label.textContent = 'OFF';
+            }
+        }
+
+        function toggleSidebar() {
+            const sidebar = document.getElementById('rightSidebar');
+            const btn = document.getElementById('btnToggleSidebar');
+            const isHidden = sidebar.classList.contains('hidden');
+            if (isHidden) {
+                sidebar.classList.remove('hidden');
+                btn.innerHTML = '&gt;&gt;';
+                btn.title = '收合右側側邊欄';
+            } else {
+                sidebar.classList.add('hidden');
+                btn.innerHTML = '&lt;&lt;';
+                btn.title = '展開右側側邊欄';
+            }
+        }
+
+        function switchSidebarTab(tabName) {
+            const btnSched = document.getElementById('tabBtnSchedule');
+            const btnChan = document.getElementById('tabBtnChannels');
+            const panelSched = document.getElementById('panelSchedule');
+            const panelChan = document.getElementById('panelChannels');
+
+            if (tabName === 'schedule') {
+                btnSched.className = 'py-2.5 text-xs font-semibold border-b-2 border-morandi-amber text-morandi-text transition flex items-center justify-center gap-1.5';
+                btnChan.className = 'py-2.5 text-xs font-semibold border-b-2 border-transparent text-morandi-muted hover:text-morandi-text transition flex items-center justify-center gap-1.5';
+                panelSched.classList.remove('hidden');
+                panelChan.classList.add('hidden');
+            } else {
+                btnChan.className = 'py-2.5 text-xs font-semibold border-b-2 border-morandi-amber text-morandi-text transition flex items-center justify-center gap-1.5';
+                btnSched.className = 'py-2.5 text-xs font-semibold border-b-2 border-transparent text-morandi-muted hover:text-morandi-text transition flex items-center justify-center gap-1.5';
+                panelChan.classList.remove('hidden');
+                panelSched.classList.add('hidden');
+            }
+        }
+
+        function toggleFullScreen() {
+            const isPseudoFull = document.body.dataset.pseudoFull === 'true';
+            if (isPseudoFull) {
+                exitPseudoFullScreen();
+                return;
+            }
+
+            if (!document.fullscreenElement) {
+                document.documentElement.requestFullscreen().catch(() => {
+                    // 若處於預覽沙盒 (iFrame) 遭 Permissions Policy 阻擋，自動降級為「劇院沉浸無邊框滿版」
+                    enterPseudoFullScreen();
+                });
+            } else {
+                if (document.exitFullscreen) {
+                    document.exitFullscreen();
+                }
+            }
+        }
+
+        function enterPseudoFullScreen() {
+            document.body.dataset.pseudoFull = 'true';
+            document.getElementById('topToolbar').classList.add('hidden');
+            document.getElementById('rightSidebar').classList.add('hidden');
+            document.getElementById('btnExitPseudoFull').classList.remove('hidden');
+            showToast('預覽環境限制原生全螢幕，已為您切換為「劇院沉浸無邊框滿版」', 'info');
+        }
+
+        function exitPseudoFullScreen() {
+            document.body.dataset.pseudoFull = 'false';
+            document.getElementById('topToolbar').classList.remove('hidden');
+            document.getElementById('rightSidebar').classList.remove('hidden');
+            document.getElementById('btnExitPseudoFull').classList.add('hidden');
+            const btnSidebar = document.getElementById('btnToggleSidebar');
+            if (btnSidebar) btnSidebar.innerHTML = '&gt;&gt;';
+        }
+
+        function openModal(id) {
+            renderChannelSelects();
+            document.getElementById(id).classList.remove('hidden');
+        }
+
+        function closeModal(id) {
+            document.getElementById(id).classList.add('hidden');
+        }
+
+        function showLiveBanner(text) {
+            const banner = document.getElementById('liveBanner');
+            document.getElementById('liveBannerText').textContent = text;
+            banner.classList.remove('hidden');
+        }
+
+        function hideLiveBanner() {
+            document.getElementById('liveBanner').classList.add('hidden');
+        }
+
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toastContainer');
+            const toast = document.createElement('div');
+            const colorMap = {
+                success: 'border-morandi-sage text-morandi-sage bg-morandi-panel',
+                error: 'border-morandi-rose text-morandi-rose bg-morandi-panel',
+                info: 'border-morandi-slate text-morandi-text bg-morandi-panel'
+            };
+            toast.className = `px-3.5 py-2 rounded-lg border text-xs font-medium shadow-xl transition-all duration-300 ${colorMap[type] || colorMap.info}`;
+            toast.textContent = message;
+            container.appendChild(toast);
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                setTimeout(() => toast.remove(), 300);
+            }, 3200);
+        }
+
+        function escapeHtml(str) {
+            if (str === null || str === undefined) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+    </script>
+</body>
+</html>
